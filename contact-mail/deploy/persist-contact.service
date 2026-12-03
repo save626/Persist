@@ -1,0 +1,25 @@
+[Unit]
+Description=wpersist contact form mail API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/wpersist-contact
+EnvironmentFile=/opt/wpersist-contact/.env
+ExecStart=/usr/bin/node src/server.mjs
+Restart=always
+RestartSec=3
+User=www-data
+Group=www-data
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/opt/wpersist-contact
+
+[Install]
+WantedBy=multi-user.target

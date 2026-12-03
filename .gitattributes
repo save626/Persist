@@ -35,3 +35,9 @@
 *.wasm binary
 *.task binary
 *.tflite binary
+
+# 外置生产 bundle 与独立单文件页面保留原始空白符。
+# 这些文件包含三方引擎或已部署的完整场景，不能仅为消除 diff --check 提示而改写内容/哈希。
+/assets/*.js -whitespace
+/experiments/**/*.html -whitespace
+/个人官网Demo.html -whitespace

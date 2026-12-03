@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>郑州航海体育场 · 白模 v2</title>
+<style>
+  :root{ --ink:#26261f; --line:rgba(38,38,31,.10); }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#e9e7e2}
+  body{font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+  #stage{position:fixed;inset:0}
+  canvas{display:block}
+  .hud{position:fixed;inset:0;pointer-events:none}
+  .brand{position:absolute;left:30px;top:28px}
+  .brand h1{font-size:16px;font-weight:600;letter-spacing:.08em}
+  .brand p{margin-top:6px;font-size:10.5px;letter-spacing:.2em;color:#8a8a82;text-transform:uppercase}
+  .views{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:flex;gap:4px;
+    padding:5px;border-radius:999px;background:rgba(255,255,255,.6);border:1px solid var(--line);
+    backdrop-filter:blur(12px);pointer-events:auto}
+  .views button{appearance:none;border:0;background:transparent;color:#55554e;font-size:12.5px;letter-spacing:.06em;
+    padding:9px 20px;border-radius:999px;cursor:pointer;transition:.25s}
+  .views button:hover{color:#1c1c17}
+  .views button.on{background:#26261f;color:#f7f6f2}
+  .hint{position:absolute;right:30px;bottom:38px;font-size:11px;color:#9a9a92;letter-spacing:.06em}
+  .scale{position:absolute;left:30px;bottom:38px;font-size:11px;color:#9a9a92;letter-spacing:.06em}
+  @media (max-width:720px){
+    .scale,.hint{display:none}
+    .views button{padding:8px 14px;font-size:12px}
+    .brand{left:18px;top:18px}
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="hud">
+  <div class="brand">
+    <h1>郑州航海体育场</h1>
+    <p>White Model · Round 02</p>
+  </div>
+  <div class="views">
+    <button data-view="aerial" class="on">俯瞰</button>
+    <button data-view="facade">平视立面</button>
+    <button data-view="inner">内场</button>
+  </div>
+  <div class="scale">外包 244 × 216 m · 檐口 21.9 m · 顶棚 36 m · 22 组膜 / 前后双柱 · 44 榀桁架</div>
+  <div class="hint">左键旋转 · 滚轮缩放 · 右键平移</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* =========================================================================
+   0 · 全局配置（依据公开资料 + 航拍比对锁定）
+   · 外包 244 × 216 m，檐口 21.92 m，顶棚 36.0 m
+   · 平面为“六心椭圆”，用超椭圆（指数 2.35）逼近
+   · 顶棚：22 根柱，柱顶 2 榀间距 4 m 的悬挑桁架，共 44 榀，长度 19~40 m
+   · 22 组伞形膜，每组前后两根支柱、前后两个峰，鞍部对接，共 44 榀桁架
+   单位：米。Y 轴向上，地面 y = 0，场馆居中。不建周边环境。
+   ========================================================================= */
+const CFG = {
+  ring:  { a: 98, b: 68, n: 2.35 },
+  depth: { side: 40, end: 24 },
+  hWall: 21.9,
+  hRoof: 36.0,
+  seg:   352,                       // 22 × 16，保证每组膜单元弧长等分
+  units: 22,
+  roof:  { inner: 6.0, over: 2.0, hIn: 24.6, hOut: 21.9, peakU: 0.62, amp: 13.05 }
+};
+
+/* =========================================================================
+   1 · 六心椭圆环：按弧长等分的框架 + 放样工具
+   ========================================================================= */
+function superPoint(th, a, b, n) {
+  const c = Math.cos(th), s = Math.sin(th), p = 2 / n;
+  return [
+    b * Math.sign(c) * Math.pow(Math.abs(c), p),
+    a * Math.sign(s) * Math.pow(Math.abs(s), p)
+  ];
+}
+function frameAtAngle(th) {
+  const e = 0.0015;
+  const p0 = superPoint(th - e, CFG.ring.a, CFG.ring.b, CFG.ring.n);
+  const p1 = superPoint(th + e, CFG.ring.a, CFG.ring.b, CFG.ring.n);
+  let tx = p1[0] - p0[0], tz = p1[1] - p0[1];
+  const L = Math.hypot(tx, tz) || 1;
+  tx /= L; tz /= L;
+  const p = superPoint(th, CFG.ring.a, CFG.ring.b, CFG.ring.n);
+  return { x: p[0], z: p[1], nx: tz, nz: -tx };
+}
+function buildFrames() {
+  const M = 2440, pts = [];
+  for (let i = 0; i <= M; i++) pts.push(superPoint(i / M * Math.PI * 2, CFG.ring.a, CFG.ring.b, CFG.ring.n));
+  const cum = [0];
+  for (let i = 1; i <= M; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  const total = cum[M], out = [];
+  let j = 0;
+  for (let k = 0; k <= CFG.seg; k++) {
+    const target = total * k / CFG.seg;
+    while (j < M - 1 && cum[j + 1] < target) j++;
+    const span = (cum[j + 1] - cum[j]) || 1;
+    const t = (target - cum[j]) / span;
+    out.push({
+      x: pts[j][0] + (pts[j + 1][0] - pts[j][0]) * t,
+      z: pts[j][1] + (pts[j + 1][1] - pts[j][1]) * t
+    });
+  }
+  for (let k = 0; k <= CFG.seg; k++) {
+    const A = out[(k - 1 + CFG.seg) % CFG.seg], B = out[(k + 1) % CFG.seg];
+    let tx = B.x - A.x, tz = B.z - A.z;
+    const L = Math.hypot(tx, tz) || 1;
+    out[k].nx = tz / L; out[k].nz = -tx / L;
+  }
+  return out;
+}
+const FRAMES = buildFrames();
+const depthOf = f => CFG.depth.end + (CFG.depth.side - CFG.depth.end) * Math.abs(f.nx);
+const frameLerp = idx => {
+  const i0 = Math.floor(idx) % CFG.seg, i1 = (i0 + 1) % CFG.seg, t = idx - Math.floor(idx);
+  const a = FRAMES[i0], b = FRAMES[i1];
+  let nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
+  const L = Math.hypot(nx, nz) || 1;
+  return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, nx: nx / L, nz: nz / L };
+};
+function sweepProfile(profile) {
+  const cols = FRAMES.length, rows = profile.length;
+  const pos = new Float32Array(rows * cols * 3);
+  for (let j = 0; j < rows; j++) {
+    const pr = profile[j], add = pr.add || 0;
+    for (let i = 0; i < cols; i++) {
+      const f = FRAMES[i], o = pr.o * depthOf(f) + add;
+      const k = (j * cols + i) * 3;
+      pos[k] = f.x + f.nx * o;
+      pos[k + 1] = pr.y;
+      pos[k + 2] = f.z + f.nz * o;
+    }
+  }
+  const idx = [];
+  for (let j = 0; j < rows - 1; j++) {
+    for (let i = 0; i < cols - 1; i++) {
+      const a = j * cols + i, b = a + 1, c = (j + 1) * cols + i + 1, d = (j + 1) * cols + i;
+      idx.push(a, b, c, a, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+function sweepBand(fnA, fnB) {
+  return sweepProfile([{ o: fnA[0], y: fnA[1], add: fnA[2] || 0 }, { o: fnB[0], y: fnB[1], add: fnB[2] || 0 }]);
+}
+function ringCurve(oFn, y) {
+  const pts = FRAMES.slice(0, CFG.seg).map(f => {
+    const o = typeof oFn === 'function' ? oFn(f) : oFn;
+    return new THREE.Vector3(f.x + f.nx * o, y, f.z + f.nz * o);
+  });
+  return new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+}
+
+/* =========================================================================
+   2 · 材质（统一素色，无配色 / 无广告 / 无夜景）
+   ========================================================================= */
+const MAT = {
+  shell:   new THREE.MeshStandardMaterial({ color: 0xebeae4, roughness: 0.85, metalness: 0.02, side: THREE.DoubleSide }),
+  terrace: new THREE.MeshStandardMaterial({ color: 0xc8c8c1, roughness: 0.92, metalness: 0.0,  side: THREE.DoubleSide }),
+  roof:    new THREE.MeshStandardMaterial({ color: 0xf1f0ea, roughness: 0.55, metalness: 0.03, side: THREE.DoubleSide, flatShading: true }),
+  steel:   new THREE.MeshStandardMaterial({ color: 0xb4b4ad, roughness: 0.42, metalness: 0.38 }),
+  dark:    new THREE.MeshStandardMaterial({ color: 0x6b6c65, roughness: 0.95, metalness: 0.0 }),
+  ground:  new THREE.MeshStandardMaterial({ color: 0xe4e2dc, roughness: 1.0 }),
+  mark:    new THREE.MeshStandardMaterial({ color: 0xe8e7e1, roughness: 1.0 }),
+  pitch:   new THREE.MeshStandardMaterial({ color: 0xc7cdc2, roughness: 1.0 }),
+  track:   new THREE.MeshStandardMaterial({ color: 0xa8a69f, roughness: 1.0 }),
+  apron:   new THREE.MeshStandardMaterial({ color: 0xbcb9b2, roughness: 1.0 })
+};
+
+/* =========================================================================
+   3 · 模块 A：场馆主体（六心椭圆环形看台，上下分层，阶梯剖面）
+   ========================================================================= */
+function addSteps(prof, rows, o0, o1, y0, y1) {
+  const dO = (o1 - o0) / rows, dY = (y1 - y0) / rows;
+  for (let i = 0; i < rows; i++) {
+    const oa = o0 + dO * i, ob = o0 + dO * (i + 1);
+    const ya = y0 + dY * i, yb = y0 + dY * (i + 1);
+    prof.push({ o: oa, y: ya });
+    prof.push({ o: ob, y: ya });
+    prof.push({ o: ob, y: yb });
+  }
+}
+function buildBowl() {
+  const g = new THREE.Group();
+  g.name = '场馆主体';
+
+  const prof = [];
+  prof.push({ o: 0, y: 0.15 });
+  prof.push({ o: 0, y: 2.60 });
+  addSteps(prof, 14, 0.015, 0.455, 2.60, 10.40);
+  prof.push({ o: 0.515, y: 10.40 });
+  addSteps(prof, 16, 0.515, 0.955, 10.40, 19.80);
+  prof.push({ o: 1.0, y: 20.10 });
+  prof.push({ o: 1.0, y: CFG.hWall });
+
+  const bowl = new THREE.Mesh(sweepProfile(prof), MAT.terrace);
+  bowl.castShadow = true; bowl.receiveShadow = true;
+  g.add(bowl);
+
+  // 外立面：勒脚 + 腰线 + 檐口
+  const wall = sweepProfile([
+    { o: 1, add: 0.30, y: 0.0 },
+    { o: 1, add: 0.30, y: 1.45 },
+    { o: 1, add: 0.02, y: 1.70 },
+    { o: 1, add: 0.02, y: 6.60 },
+    { o: 1, add: 0.72, y: 7.00 },
+    { o: 1, add: 0.72, y: 8.25 },
+    { o: 1, add: 0.02, y: 12.20 },
+    { o: 1, add: 0.46, y: 12.55 },
+    { o: 1, add: 0.46, y: 13.35 },
+    { o: 1, add: 0.02, y: 13.70 },
+    { o: 1, add: 0.02, y: 20.15 },
+    { o: 1, add: 0.85, y: 20.55 },
+    { o: 1, add: 0.85, y: CFG.hWall }
+  ]);
+  // 上下层看台之间的分隔女儿墙（通道前缘）
+  const rail = sweepProfile([
+    { o: 0.515, y: 10.40 }, { o: 0.515, y: 11.15 },
+    { o: 0.545, y: 11.15 }, { o: 0.545, y: 10.40 }
+  ]);
+  const railMesh = new THREE.Mesh(rail, MAT.shell);
+  railMesh.castShadow = true; railMesh.receiveShadow = true;
+  g.add(railMesh);
+
+  const wallMesh = new THREE.Mesh(wall, MAT.shell);
+  wallMesh.castShadow = true; wallMesh.receiveShadow = true;
+  g.add(wallMesh);
+
+  // 上层看台顶部出入口（每个膜单元一组）
+  const portalGeos = [];
+  for (let k = 0; k < CFG.units; k++) {
+    const f = FRAMES[Math.round(k * CFG.seg / CFG.units) % CFG.seg];
+    const o = 0.985 * depthOf(f);
+    const geo = new THREE.BoxGeometry(4.2, 2.6, 0.7);
+    geo.rotateY(Math.atan2(f.nx, f.nz));
+    geo.translate(f.x + f.nx * o, 18.5, f.z + f.nz * o);
+    portalGeos.push(geo);
+  }
+  g.add(new THREE.Mesh(mergeGeometries(portalGeos), MAT.dark));
+
+  return g;
+}
+
+/* =========================================================================
+   4 · 模块 B：看台顶棚
+   22 组伞形膜单元，每组前后（径向）两根支柱、两个峰 —— 后柱在内、前柱在外
+   44 榀桁架：每组内膜段 + 外膜段各一榀，在双峰之间的鞍部对接
+   内缘 24.6 → 内峰 35.0（u 0.34）→ 鞍 31.4（u 0.57）→ 外峰 36.0（u 0.79）→ 檐口 21.9
+   ========================================================================= */
+const R = CFG.roof;
+const CELLS = 22;                       // 每组的弧向单元数
+const U1 = 0.34, U2 = 0.57, U3 = 0.79;  // 内峰 / 鞍部 / 外峰 的径向位置
+const smoothTo = (a, b, t) => a + (b - a) * (t * t * (3 - 2 * t));
+// 脊线绝对高度：前后双峰之间下凹成鞍
+const crest = u => {
+  if (u <= U1) return smoothTo(24.6, 35.0, u / U1);
+  if (u <= U2) return smoothTo(35.0, 31.4, (u - U1) / (U2 - U1));
+  if (u <= U3) return smoothTo(31.4, 36.0, (u - U2) / (U3 - U2));
+  return 21.9 + 14.1 * Math.pow((1 - u) / (1 - U3), 1.45);
+};
+const floorH = u => R.hIn + u * (R.hOut - R.hIn);
+// 横向：单元中央为脊，单元之间为深 V 谷
+const surfH = (u, s) => {
+  const t = s - Math.floor(s);
+  const b = 1 - Math.pow(Math.abs(2 * t - 1), 1.35);       // 1 = 脊，0 = 缝
+  const q = Math.max(b, 0.10);
+  return floorH(u) + (crest(u) - floorH(u)) * q - 2.0 * (1 - q) * u * u;
+};
+const roofPoint = (u, s) => {
+  const f = frameLerp(s * CFG.seg / CELLS);
+  const o = R.inner + u * (depthOf(f) + R.over - R.inner);
+  return [f.x + f.nx * o, surfH(u, s), f.z + f.nz * o];
+};
+
+function buildRoof() {
+  const g = new THREE.Group();
+  g.name = '看台顶棚';
+  const NU = 18, PER = 16, NJ = CELLS * PER, row = NU + 1;
+  const pos = [], idx = [];
+
+  for (let j = 0; j <= NJ; j++) {
+    const s = (j / PER) % CELLS;
+    for (let i = 0; i <= NU; i++) {
+      const p = roofPoint(i / NU, s);
+      pos.push(p[0], p[1], p[2]);
+    }
+  }
+  for (let j = 0; j < NJ; j++) {
+    for (let i = 0; i < NU; i++) {
+      const a = j * row + i, b = a + 1, c = (j + 1) * row + i, d = c + 1;
+      idx.push(a, c, d, a, d, b);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const membrane = new THREE.Mesh(geo, MAT.roof);
+  membrane.castShadow = true;
+  g.add(membrane);
+
+  // 44 榀桁架：每组两段（内膜段 + 外膜段），沿脊线贴在膜下，鞍部对接
+  const ribGeos = [];
+  const ribSeg = (s, ua, ub, n) => {
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const u = ua + ((ub - ua) * i) / n;
+      const p = roofPoint(u, s);
+      pts.push(new THREE.Vector3(p[0], p[1] - 0.42, p[2]));
+    }
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5), 12, 0.17, 5, false);
+  };
+  for (let c = 0; c < CELLS; c++) {
+    ribGeos.push(ribSeg(c + 0.5, 0.14, U2 + 0.02, 8));
+    ribGeos.push(ribSeg(c + 0.5, U2 - 0.02, 0.985, 8));
+  }
+  const ribs = new THREE.Mesh(mergeGeometries(ribGeos), MAT.steel);
+  ribs.castShadow = false;
+  g.add(ribs);
+
+  // 44 根支柱：每组前后各一，内柱顶内峰、外柱顶外峰
+  const colGeos = [];
+  [[U1, 10.2], [U3, 17.4]].forEach(([uu, base]) => {
+    for (let c = 0; c < CELLS; c++) {
+      const p = roofPoint(uu, c + 0.5);
+      const top = p[1] - 0.80, bot = Math.min(base, top - 6);
+      const hgt = top - bot;
+      const cyl = new THREE.CylinderGeometry(0.34, 0.46, hgt, 8);
+      cyl.translate(p[0], bot + hgt / 2, p[2]);
+      colGeos.push(cyl);
+    }
+  });
+  const cols = new THREE.Mesh(mergeGeometries(colGeos), MAT.steel);
+  cols.castShadow = false;
+  g.add(cols);
+
+  // 内压环 + 檐口环索
+  const innerRing = new THREE.Mesh(new THREE.TubeGeometry(ringCurve(R.inner, R.hIn), CFG.seg, 0.44, 8, true), MAT.steel);
+  const edgePts = [];
+  for (let j = 0; j < CFG.seg; j++) {
+    const p = roofPoint(1, j * CELLS / CFG.seg);
+    edgePts.push(new THREE.Vector3(p[0], p[1], p[2]));
+  }
+  const edgeRing = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edgePts, true, 'catmullrom', 0.5), CFG.seg, 0.28, 6, true),
+    MAT.steel
+  );
+  innerRing.castShadow = edgeRing.castShadow = false;
+  g.add(innerRing, edgeRing);
+
+  return g;
+}
+
+/* =========================================================================
+   5 · 模块 C：内场（足球场 + 400m 环形跑道 + 铺装）
+   ========================================================================= */
+function stadiumPath(r, half) {
+  const s = new THREE.Shape();
+  s.moveTo(r, -half);
+  s.lineTo(r, half);
+  s.absarc(0, half, r, 0, Math.PI, false);
+  s.lineTo(-r, -half);
+  s.absarc(0, -half, r, Math.PI, Math.PI * 2, false);
+  return s;
+}
+function openingShape() {
+  const s = new THREE.Shape();
+  FRAMES.slice(0, CFG.seg).forEach((f, i) => {
+    if (i === 0) s.moveTo(f.x, f.z); else s.lineTo(f.x, f.z);
+  });
+  s.closePath();
+  return s;
+}
+function flatShape(shape, mat, y) {
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = y;
+  m.receiveShadow = true;
+  return m;
+}
+function buildField() {
+  const g = new THREE.Group();
+  g.name = '内场';
+
+  g.add(flatShape(openingShape(), MAT.apron, 0.05));
+
+  const R_IN = 36.5, LANE = 1.22, HALF = 42.195, R_OUT = R_IN + 8 * LANE;
+  const trackShape = stadiumPath(R_OUT, HALF);
+  trackShape.holes.push(stadiumPath(R_IN, HALF));
+  g.add(flatShape(trackShape, MAT.track, 0.09));
+
+  const laneGeos = [];
+  for (let k = 1; k < 8; k++) {
+    const r = R_IN + k * LANE;
+    const s = stadiumPath(r + 0.06, HALF);
+    s.holes.push(stadiumPath(r - 0.06, HALF));
+    const geo = new THREE.ShapeGeometry(s);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, 0.11, 0);
+    laneGeos.push(geo);
+  }
+  g.add(new THREE.Mesh(mergeGeometries(laneGeos), MAT.mark));
+
+  const pitch = new THREE.Mesh(new THREE.BoxGeometry(68, 0.16, 105), MAT.pitch);
+  pitch.position.y = 0.13;
+  pitch.receiveShadow = true;
+  g.add(pitch);
+
+  const lines = [];
+  const addLine = (w, d, x, z) => {
+    const geo = new THREE.BoxGeometry(w, 0.04, d);
+    geo.translate(x, 0.22, z);
+    lines.push(geo);
+  };
+  addLine(0.14, 105, -34, 0);
+  addLine(0.14, 105, 34, 0);
+  addLine(68, 0.14, 0, -52.5);
+  addLine(68, 0.14, 0, 52.5);
+  addLine(68, 0.14, 0, 0);
+  addLine(40.3, 0.14, 0, -36);
+  addLine(40.3, 0.14, 0, 36);
+  addLine(0.14, 16.5, -20.15, -44.25);
+  addLine(0.14, 16.5, 20.15, -44.25);
+  addLine(0.14, 16.5, -20.15, 44.25);
+  addLine(0.14, 16.5, 20.15, 44.25);
+  const circle = new THREE.RingGeometry(9.05, 9.2, 72);
+  circle.rotateX(-Math.PI / 2);
+  circle.translate(0, 0.22, 0);
+  lines.push(circle);
+  g.add(new THREE.Mesh(mergeGeometries(lines), MAT.mark));
+
+  return g;
+}
+
+/* =========================================================================
+   6 · 模块 D：外立面（主入口 / 次入口 / 34 个疏散口 / 竖向壁柱）
+   ========================================================================= */
+function buildFacade() {
+  const g = new THREE.Group();
+  g.name = '外立面';
+
+  // 34 个疏散口
+  const doorGeos = [];
+  for (let i = 0; i < 34; i++) {
+    const f = frameAtAngle((i / 34) * Math.PI * 2);
+    const o = depthOf(f) + 0.42;
+    const geo = new THREE.BoxGeometry(3.4, 3.6, 0.5);
+    geo.rotateY(Math.atan2(f.nx, f.nz));
+    geo.translate(f.x + f.nx * o, 2.0, f.z + f.nz * o);
+    doorGeos.push(geo);
+  }
+  g.add(new THREE.Mesh(mergeGeometries(doorGeos), MAT.dark));
+
+  // 22 道竖向壁柱，与顶棚柱位对位
+  const pilGeos = [];
+  for (let k = 0; k < CFG.units; k++) {
+    const f = FRAMES[Math.round(k * CFG.seg / CFG.units) % CFG.seg];
+    const o = depthOf(f) + 0.24;
+    const geo = new THREE.BoxGeometry(0.9, 19.2, 1.1);
+    geo.rotateY(Math.atan2(f.nx, f.nz));
+    geo.translate(f.x + f.nx * o, 11.6, f.z + f.nz * o);
+    pilGeos.push(geo);
+  }
+  const pil = new THREE.Mesh(mergeGeometries(pilGeos), MAT.shell);
+  pil.castShadow = true;
+  g.add(pil);
+
+  // 主入口（东侧 +X）
+  const main = new THREE.Group();
+  const recess = new THREE.Mesh(new THREE.BoxGeometry(1.0, 9.0, 26), MAT.dark);
+  recess.position.set(108.4, 5.1, 0);
+  main.add(recess);
+
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(1.2, 10.4, 46), MAT.shell);
+  panel.position.set(108.8, 15.2, 0);
+  panel.castShadow = true; panel.receiveShadow = true;
+  main.add(panel);
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.7, 34), MAT.shell);
+  canopy.position.set(111.2, 10.1, 0);
+  canopy.castShadow = true;
+  main.add(canopy);
+
+  [-24.0, 24.0].forEach(z => {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(3.2, 10.0, 3.2), MAT.shell);
+    p.position.set(109.8, 5.0, z);
+    p.castShadow = true; p.receiveShadow = true;
+    main.add(p);
+  });
+
+  for (let i = 0; i < 4; i++) {
+    const s = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.44, 30), MAT.shell);
+    s.position.set(112.2 + i * 3.0, 0.22 * (4 - i), 0);
+    s.receiveShadow = true;
+    main.add(s);
+  }
+  g.add(main);
+
+  // 三个次入口（西 / 南 / 北）
+  [Math.PI, Math.PI / 2, -Math.PI / 2].forEach(th => {
+    const f = frameAtAngle(th);
+    const rot = Math.atan2(f.nx, f.nz);
+    const D = depthOf(f);
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.4, 16), MAT.dark);
+    r.position.set(f.x + f.nx * (D + 0.15), 3.4, f.z + f.nz * (D + 0.15));
+    r.rotation.y = rot;
+    g.add(r);
+
+    const grp = new THREE.Group();
+    grp.position.set(f.x + f.nx * (D + 0.2), 0, f.z + f.nz * (D + 0.2));
+    grp.rotation.y = rot;
+
+    const c = new THREE.Mesh(new THREE.BoxGeometry(18, 0.45, 5.0), MAT.shell);
+    c.position.set(0, 6.2, 2.5);
+    c.castShadow = true; c.receiveShadow = true;
+    grp.add(c);
+
+    [-7.6, 7.6].forEach(lx => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.2, 0.5), MAT.shell);
+      post.position.set(lx, 3.1, 4.4);
+      post.castShadow = true;
+      grp.add(post);
+    });
+
+    g.add(grp);
+  });
+
+  return g;
+}
+
+/* =========================================================================
+   7 · 模块 E：灯光 + 地面（仅留一张极浅地面承接投影）
+   ========================================================================= */
+function buildLights(scene) {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xd4d3cb, 1.3));
+
+  const sun = new THREE.DirectionalLight(0xffffff, 1.95);
+  sun.position.set(150, 220, 110);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  const cam = sun.shadow.camera;
+  cam.left = -180; cam.right = 180; cam.top = 180; cam.bottom = -180;
+  cam.near = 20; cam.far = 720;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 1.2;
+  scene.add(sun);
+  scene.add(sun.target);
+
+  const fill = new THREE.DirectionalLight(0xdfe4ea, 0.32);
+  fill.position.set(-170, 110, -150);
+  scene.add(fill);
+}
+function buildGround() {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(700, 96), MAT.ground);
+  m.rotation.x = -Math.PI / 2;
+  m.receiveShadow = true;
+  return m;
+}
+
+/* =========================================================================
+   8 · 模块 F：座椅实例化（预留，默认关闭）
+   ========================================================================= */
+const SEATS = {
+  enabled: true,
+  build() {
+    if (!this.enabled) return null;
+    const rows = [];
+    for (let i = 0; i < 14; i++) rows.push({ o: 0.015 + (0.44 / 14) * i, y: 2.60 + (7.80 / 14) * i });
+    for (let i = 0; i < 16; i++) rows.push({ o: 0.515 + (0.44 / 16) * i, y: 10.40 + (9.40 / 16) * i });
+    const cols = 480, geo = new THREE.BoxGeometry(0.52, 0.54, 0.40);
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0xd9d8d1, roughness: 0.9, metalness: 0.0 });
+    const mesh = new THREE.InstancedMesh(geo, seatMat, rows.length * cols);
+    const dummy = new THREE.Object3D();
+    let n = 0;
+    rows.forEach(row => {
+      for (let c = 0; c < cols; c++) {
+        const f = FRAMES[Math.round((c / cols) * CFG.seg) % CFG.seg];
+        const o = row.o * depthOf(f);
+        dummy.position.set(f.x + f.nx * o, row.y + 0.26, f.z + f.nz * o);
+        dummy.rotation.set(0, Math.atan2(f.nx, f.nz), 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(n++, dummy.matrix);
+      }
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = false;
+    return mesh;
+  },
+  update() {}
+};
+
+/* =========================================================================
+   9 · 模块 G：信息卡（留空占位）
+   ========================================================================= */
+const InfoCard = {
+  enabled: false,
+  mount() {},
+  update() {}
+};
+
+/* =========================================================================
+   10 · 场景装配
+   ========================================================================= */
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9e7e2);
+scene.fog = new THREE.Fog(0xe9e7e2, 380, 900);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 1, 2400);
+camera.position.set(158, 258, 300);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 8, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.rotateSpeed = 0.55;
+controls.zoomSpeed = 0.85;
+controls.panSpeed = 0.7;
+controls.minDistance = 55;
+controls.maxDistance = 700;
+controls.minPolarAngle = 0.12;
+controls.maxPolarAngle = Math.PI / 2 - 0.035;
+controls.screenSpacePanning = false;
+controls.update();
+
+scene.add(buildGround());
+scene.add(buildBowl());
+scene.add(buildRoof());
+scene.add(buildField());
+scene.add(buildFacade());
+buildLights(scene);
+InfoCard.mount();
+
+const seatMesh = SEATS.build();
+if (seatMesh) scene.add(seatMesh);
+
+/* =========================================================================
+   11 · 相机预设
+   ========================================================================= */
+const VIEWS = {
+  aerial: { p: new THREE.Vector3(158, 258, 300), t: new THREE.Vector3(0, 2, 0) },
+  facade: { p: new THREE.Vector3(286, 24, 0),    t: new THREE.Vector3(0, 13, 0) },
+  inner:  { p: new THREE.Vector3(0, 6, 46),      t: new THREE.Vector3(0, 25, -88) }
+};
+let tween = null;
+function goView(name) {
+  const v = VIEWS[name];
+  if (!v) return;
+  tween = {
+    k: 0, dur: 1.05,
+    p0: camera.position.clone(), p1: v.p.clone(),
+    t0: controls.target.clone(), t1: v.t.clone()
+  };
+  document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+}
+document.querySelectorAll('.views button').forEach(btn => {
+  btn.addEventListener('click', () => goView(btn.dataset.view));
+});
+
+/* =========================================================================
+   12 · 循环与自适应
+   ========================================================================= */
+const clock = new THREE.Clock();
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (tween) {
+    tween.k = Math.min(1, tween.k + dt / tween.dur);
+    const k = tween.k;
+    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    camera.position.lerpVectors(tween.p0, tween.p1, e);
+    controls.target.lerpVectors(tween.t0, tween.t1, e);
+    if (k >= 1) tween = null;
+  }
+  controls.update();
+  InfoCard.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+tick();
+
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(w, h);
+});
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
