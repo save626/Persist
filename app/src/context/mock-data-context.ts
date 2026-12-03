@@ -29,6 +29,11 @@ import type {
  *   供按日筛选、报告窗口与训练历史使用。
  */
 export interface MockDataContextValue {
+  /**
+   * 写操作统一门禁：只读模式（demo）下提示「仅可查看」并返回 false。
+   * 页面在「先改数据、再提示成功」的路径里必须先调用它，避免出现假成功提示。
+   */
+  canWrite: () => boolean
   goals: Goal[]
   addGoal: (goal: Goal) => void
   updateGoal: (id: string, patch: Partial<Goal>) => void

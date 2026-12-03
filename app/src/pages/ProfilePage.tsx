@@ -337,6 +337,7 @@ export function ProfilePage() {
   const { showToast } = useUI()
   const navigate = useNavigate()
   const {
+    canWrite,
     profile,
     updateProfile,
     settings,
@@ -754,6 +755,10 @@ export function ProfilePage() {
                     type="checkbox"
                     checked={profile.aiConsent}
                     onChange={(event) => {
+                      if (!canWrite()) {
+                        event.target.checked = profile.aiConsent
+                        return
+                      }
                       updateProfile({ aiConsent: event.target.checked })
                       showToast(event.target.checked ? '已允许 AI 使用个人档案' : '已关闭档案授权')
                     }}
@@ -771,6 +776,10 @@ export function ProfilePage() {
                     checked={recordsConsent}
                     onChange={(event) => {
                       const enabled = event.target.checked
+                      if (!canWrite()) {
+                        event.target.checked = recordsConsent
+                        return
+                      }
                       updateSettings({
                         sources: {
                           ...settings.sources,
@@ -871,6 +880,7 @@ export function ProfilePage() {
           initialStep={editorStep}
           onClose={() => setEditorStep(null)}
           onSave={(nextProfile) => {
+            if (!canWrite()) return
             updateProfile(nextProfile)
             setEditorStep(null)
             showToast('个人档案已保存')

@@ -75,7 +75,7 @@ export const INITIAL_REPORTS: ReportRecord[] = [
       '英语投入已经形成连续记录，高数则更多集中在晚间。把高数拆成一次主练习和一次轻量复盘，更有利于稳定节奏。',
     status: '节奏可优化',
     metric: [
-      { label: '英语投入', value: '210 min', detail: '连续记录 6 天' },
+      { label: '英语投入', value: '210 min', detail: '近 7 天 6 天有记录' },
       { label: '高数投入', value: '176 min', detail: '平均单次 44 min' },
       { label: '有效记录', value: '9 条', detail: '英语 5 条 / 高数 4 条' },
       { label: '晚间占比', value: '68%', detail: '高数集中在 20:00 后' },

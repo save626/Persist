@@ -7,6 +7,23 @@
   gap: 16px;
 }
 
+/* 表单校验提示：缺字段时在提交按钮上方给一句可读的原因，不再静默 return。 */
+.goal-form-error {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(180, 83, 42, 0.28);
+  border-radius: 10px;
+  color: #8a3d18;
+  background: rgba(253, 240, 232, 0.9);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.form-input[aria-invalid='true'] {
+  border-color: rgba(180, 83, 42, 0.55);
+  box-shadow: 0 0 0 3px rgba(180, 83, 42, 0.12);
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

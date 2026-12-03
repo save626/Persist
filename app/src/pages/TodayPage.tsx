@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DatePickerField, TimePickerField } from '../components/DateTimePicker'
 import { Icon } from '../components/Icon'
@@ -80,19 +80,21 @@ function GoalCard({
 }) {
   const countdown = formatCountdown(goalToTimestamp(goal), now)
   const arrived = countdown === '已到达'
+  /** 槽位由 tone 决定：goal.id 带时间戳（goal-1-172…），不能再拿 id 字面量判断。 */
+  const slot = goal.tone === 'alt' ? '02' : '01'
   return (
     <button
       className={cn('countdown', goal.tone === 'alt' && 'alt', !goal.enabled && 'is-disabled')}
       type="button"
       onClick={() => onEdit(goal)}
-      aria-label={`编辑重要目标：${goal.title}`}
+      aria-label={`编辑重要目标 ${slot}：${goal.title}`}
     >
       <span className="countdown-head">
         <span className="countdown-kind">
           <Icon name={goal.tone === 'alt' ? 'spark' : 'clock'} className="icon-sm" />
           重要目标
         </span>
-        <span className="countdown-tag">{goal.id === 'goal-1' ? '目标 01' : '目标 02'}</span>
+        <span className="countdown-tag">目标 {slot}</span>
       </span>
       <span className="countdown-main">
         <span className="countdown-name">{goal.title}</span>
@@ -149,25 +151,75 @@ function EmptyGoalCard({
 }
 
 function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onClose: () => void }) {
-  const { addGoal, updateGoal } = useMockData()
+  const { addGoal, updateGoal, canWrite } = useMockData()
   const { showToast } = useUI()
   const [title, setTitle] = useState(goal.title)
   const [date, setDate] = useState(goal.date)
   const [time, setTime] = useState(goal.time)
   const [enabled, setEnabled] = useState(goal.enabled)
+  const [error, setError] = useState('')
+  const titleRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  const slot = goal.tone === 'alt' ? '02' : '01'
 
   useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  useEffect(() => {
+    // autoFocus 会在 effect 前移动焦点，因此只在挂载时在这里记录一次真实触发元素。
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    titleRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const focusable = Array.from(
+        formRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => element.getClientRects().length > 0)
+      const first = focusable[0]
+      const last = focusable.at(-1)
+      if (!first || !last) return
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      returnFocusRef.current?.focus()
+    }
+  }, [])
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!title.trim() || !date || !time) return
-    const nextGoal = { ...goal, title: title.trim(), date, time, enabled }
+    if (!canWrite()) {
+      onClose()
+      return
+    }
+    const trimmed = title.trim()
+    if (!trimmed || !date || !time) {
+      const message = !trimmed ? '请填写目标名称' : !date ? '请选择目标日期' : '请选择目标时间'
+      setError(message)
+      if (!trimmed) {
+        titleRef.current?.focus()
+      } else {
+        formRef.current?.querySelector<HTMLElement>('.form-grid button')?.focus()
+      }
+      return
+    }
+    setError('')
+    const nextGoal = { ...goal, title: trimmed, date, time, enabled }
     if (isNew) {
       addGoal(nextGoal)
       showToast('重要目标已添加')
@@ -184,16 +236,18 @@ function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onCl
       onClick={(event) => event.target === event.currentTarget && onClose()}
     >
       <form
+        ref={formRef}
         className="sheet goal-editor"
         aria-labelledby="goalEditorTitle"
         role="dialog"
         aria-modal="true"
         onSubmit={handleSubmit}
+        noValidate
       >
         <div className="handle" />
         <div className="sheet-head">
           <h2 id="goalEditorTitle">
-            {isNew ? '添加重要目标' : goal.id === 'goal-1' ? '编辑重要目标 01' : '编辑重要目标 02'}
+            {isNew ? '添加重要目标' : `编辑重要目标 ${slot}`}
           </h2>
           <button className="icon-btn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="close" className="icon-sm" />
@@ -203,11 +257,16 @@ function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onCl
           <label className="form-field">
             <span>目标名称</span>
             <input
+              ref={titleRef}
               className="form-input"
               value={title}
               maxLength={24}
-              onChange={(event) => setTitle(event.target.value)}
-              autoFocus
+              aria-invalid={error === '请填写目标名称'}
+              aria-describedby={error ? 'goalEditorError' : undefined}
+              onChange={(event) => {
+                setTitle(event.target.value)
+                if (error) setError('')
+              }}
             />
           </label>
           <div className="form-grid">
@@ -216,14 +275,20 @@ function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onCl
               triggerClassName="form-input"
               label="目标日期"
               value={date}
-              onChange={setDate}
+              onChange={(next) => {
+                setDate(next)
+                if (error) setError('')
+              }}
             />
             <TimePickerField
               className="form-field"
               triggerClassName="form-input"
               label="目标时间"
               value={time}
-              onChange={setTime}
+              onChange={(next) => {
+                setTime(next)
+                if (error) setError('')
+              }}
             />
           </div>
           <label className="toggle-row">
@@ -239,6 +304,11 @@ function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onCl
             />
             <span className="toggle-ui" aria-hidden="true" />
           </label>
+          {error && (
+            <p className="goal-form-error" id="goalEditorError" role="alert">
+              {error}
+            </p>
+          )}
           <div className="form-actions">
             <button className="btn secondary" type="button" onClick={onClose}>
               取消
@@ -255,6 +325,7 @@ function GoalEditor({ goal, isNew, onClose }: { goal: Goal; isNew: boolean; onCl
 
 export function TodayPage() {
   const {
+    canWrite,
     goals,
     planItems,
     setPlanItems,
@@ -290,7 +361,7 @@ export function TodayPage() {
   const doneCount = planItems.filter((item) => item.done).length
   const planProgress = planItems.length ? (doneCount / planItems.length) * 100 : 0
   const waterProgress = isDemo ? Math.min(100, (waterLiters / DEMO_TARGETS.waterLiters) * 100) : 0
-  const waterDisplayLiters = (Math.round(waterLiters * 10) / 10).toFixed(1)
+  const waterDisplayLiters = (Math.round(waterLiters * 100) / 100).toFixed(2)
   /** 日期标签与七日历都跟着上下文里的「今天」走：跨日后自动推到新的一天。 */
   const dateLabel = useMemo(() => formatDateLabel(today), [today])
   const week = useMemo(() => {
@@ -532,7 +603,7 @@ export function TodayPage() {
             <span>先添加一个真实目标，或完成一次最小记录。</span>
           </div>
           <div className="surface-form-actions">
-            <div className="surface-form-actions-right">
+            <div className="surface-form-actions-right today-empty-actions">
               <button
                 className="btn secondary"
                 type="button"
@@ -615,7 +686,7 @@ export function TodayPage() {
                 <div className="metric-value">
                   <span className="metric-number">{waterDisplayLiters}</span>
                   <span className="metric-denom">
-                    {isDemo ? `/ ${DEMO_TARGETS.waterLiters.toFixed(1)} L` : '目标未设置'}
+                    {isDemo ? `/ ${DEMO_TARGETS.waterLiters.toFixed(2)} L` : '目标未设置'}
                   </span>
                 </div>
                 <div className="track">
@@ -875,6 +946,7 @@ export function TodayPage() {
           items={planItems}
           onClose={() => setPlanEditorOpen(false)}
           onSave={(items) => {
+            if (!canWrite()) return
             setPlanItems(items)
             setPlanEditorOpen(false)
             showToast('今日计划已更新')
@@ -904,6 +976,7 @@ export function TodayPage() {
           initialReview={eveningReview}
           onClose={() => setReviewOpen(false)}
           onSave={(review) => {
+            if (!canWrite()) return
             setEveningReview(review)
             setReviewOpen(false)
             showToast(`已保存今日复盘 · 精力 ${review.energy}/5`)

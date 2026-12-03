@@ -357,6 +357,7 @@ function recordDetail(record: StudyRecord) {
 export function StudyPage() {
   const { showToast } = useUI()
   const {
+    canWrite,
     studyRecords: records,
     setStudyRecords: setRecords,
     aiConsent,
@@ -435,13 +436,15 @@ export function StudyPage() {
     ...weekTrend.map((day) => day.english + day.math),
     isDemo ? DEMO_DAILY_TARGET : 1,
   )
-  const studyStreak = useMemo(() => {
+  /**
+   * 近 7 天有记录的天数，取代原先的「连续记录」streak：
+   * 产品明确不设全勤惩罚，用连续天数会把断一天渲染成「归零」，与承诺冲突。
+   */
+  const weekRecordDays = useMemo(() => {
     const recordedDates = new Set(records.map((record) => record.date))
-    let cursor = recordedDates.has(today) ? today : addDaysToDateKey(today, -1)
     let count = 0
-    while (recordedDates.has(cursor)) {
-      count += 1
-      cursor = addDaysToDateKey(cursor, -1)
+    for (let index = 0; index < 7; index += 1) {
+      if (recordedDates.has(addDaysToDateKey(today, -index))) count += 1
     }
     return count
   }, [records, today])
@@ -499,6 +502,7 @@ export function StudyPage() {
             : '记录并开启授权后生成 AI 观察'
 
   const saveRecord = (record: StudyRecord) => {
+    if (!canWrite()) return
     const exists = records.some((item) => item.id === record.id)
     setRecords((current) =>
       exists
@@ -610,13 +614,13 @@ export function StudyPage() {
               <div className="metric">
                 <div className="metric-title">
                   <Icon name="spark" className="icon-sm" />
-                  连续记录
+                  本周记录
                 </div>
                 <div className="metric-value">
-                  <span className="metric-number">{studyStreak}</span>
-                  <span className="metric-denom">天</span>
+                  <span className="metric-number">{weekRecordDays}</span>
+                  <span className="metric-denom">/ 7 天</span>
                 </div>
-                <div className="study-metric-note">保持真实，不补造数据</div>
+                <div className="study-metric-note">不设全勤，断一天不清零</div>
               </div>
             </div>
           </section>
@@ -898,6 +902,10 @@ export function StudyPage() {
           danger
           onClose={() => setDeleting(null)}
           onConfirm={() => {
+            if (!canWrite()) {
+              setDeleting(null)
+              return
+            }
             setRecords((current) => current.filter((record) => record.id !== deleting.id))
             setDeleting(null)
             closeEditor()

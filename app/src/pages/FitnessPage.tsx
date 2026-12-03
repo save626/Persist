@@ -1335,6 +1335,7 @@ export function FitnessPage() {
   const runtime = useRuntimeMode()
   const isGuest = runtime.mode === 'guest'
   const {
+    canWrite,
     setPlanItems,
     fitnessSession,
     setFitnessSession,
@@ -1361,8 +1362,11 @@ export function FitnessPage() {
   const exercises = session.exercises
   const sessionStatus: SessionStatus = session.sessionStatus
   const elapsedSeconds = session.elapsedSeconds
+  /** 只读模式下返回 false，调用方据此决定是否继续走「提示成功」的分支。 */
   const updateSession = (updater: (current: FitnessSessionState) => FitnessSessionState) => {
+    if (!canWrite()) return false
     setFitnessSession((current) => updater(current ?? initialSession))
+    return true
   }
   const [recordOpen, setRecordOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
@@ -1527,7 +1531,7 @@ export function FitnessPage() {
   }
 
   const addSet = (exerciseId: string) => {
-    updateSession((current) => ({
+    const ok = updateSession((current) => ({
       ...current,
       exercises: current.exercises.map((exercise) => {
         if (exercise.id !== exerciseId) return exercise
@@ -1563,6 +1567,7 @@ export function FitnessPage() {
         }
       }),
     }))
+    if (!ok) return
     showToast('已加入一条记录，完成后记得勾选')
   }
 
@@ -1579,7 +1584,7 @@ export function FitnessPage() {
     const normalizedName = workout.exerciseName.trim()
     const now = Date.now()
 
-    updateSession((current) => {
+    const ok = updateSession((current) => {
       const existing = current.exercises.find(
         (exercise) =>
           exercise.name.trim().toLowerCase() === normalizedName.toLowerCase() &&
@@ -1644,6 +1649,7 @@ export function FitnessPage() {
         ],
       }
     })
+    if (!ok) return
     closeRecordSheet()
     showToast(`已记录 ${formatRecordedWorkout(workout.kind, workout.set)} · ${normalizedName}`)
   }
@@ -1651,7 +1657,7 @@ export function FitnessPage() {
   const addExercise = (template: ExerciseTemplate) => {
     const kind = template.kind ?? 'strength'
     const now = Date.now()
-    updateSession((current) => ({
+    const ok = updateSession((current) => ({
       ...current,
       exercises: [
         ...current.exercises,
@@ -1678,11 +1684,13 @@ export function FitnessPage() {
         },
       ],
     }))
+    if (!ok) return
     setLibraryOpen(false)
     showToast(`已添加 ${template.name}`)
   }
 
   const applyTemplate = (template: WorkoutTemplate) => {
+    if (!canWrite()) return
     if (template.id === activeTemplate.id) {
       showToast(`当前已使用 ${template.name}`)
       return
@@ -1706,6 +1714,7 @@ export function FitnessPage() {
 
   const completeSession = () => {
     if (sessionStatus === 'completed') return
+    if (!canWrite()) return
     if (stats.doneSets === 0) {
       showToast('至少完成一组后再结束训练')
       return

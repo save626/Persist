@@ -25,6 +25,17 @@ const EXTRA_TITLES: Record<string, string> = {
   '/settings': '设置',
 }
 
+const ROUTE_DESCRIPTIONS: Record<string, string> = {
+  '/': '查看 Persist 今日目标、安排、健身、饮食、饮水与学习记录。',
+  '/fitness': '记录 Persist 训练动作、完成组数、力量容量与本周运动节奏。',
+  '/diet': '记录 Persist 餐次、营养、蛋白质与每日饮水进度。',
+  '/study': '记录 Persist 英语与高数学习时长、任务和本周投入。',
+  '/plans': '管理 Persist 长期计划、目标与阶段进度。',
+  '/profile': '管理 Persist 个人档案、训练偏好与数据授权范围。',
+  '/reports': '基于 Persist 记录查看复盘、趋势与 AI 分析。',
+  '/settings': '管理 Persist 提醒、数据授权、备份、导入导出与同步设置。',
+}
+
 export function AppShell() {
   const location = useLocation()
   const { openQuickRecord, toast } = useUI()
@@ -36,6 +47,18 @@ export function AppShell() {
   useEffect(() => {
     const current = NAV_ITEMS.find((item) => item.to === location.pathname)?.title
     document.title = `${current ?? EXTRA_TITLES[location.pathname] ?? 'Persist'} · Persist`
+    const description = document.querySelector('meta[name="description"]')
+    description?.setAttribute(
+      'content',
+      ROUTE_DESCRIPTIONS[location.pathname] ?? 'Persist - 长期主义记录',
+    )
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+    if (!canonical) {
+      canonical = document.createElement('link')
+      canonical.rel = 'canonical'
+      document.head.appendChild(canonical)
+    }
+    canonical.href = `https://www.wpersist.top/app${location.pathname === '/' ? '/' : location.pathname}`
   }, [location.pathname])
 
   return (

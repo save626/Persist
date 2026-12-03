@@ -757,6 +757,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
+      canWrite: () => !blockReadOnly(),
       goals,
       addGoal,
       updateGoal,
@@ -831,6 +832,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       appendStudyRecords,
       archiveFitnessSession,
       archiveLongTermPlan,
+      blockReadOnly,
       clearLocalData,
       createMockSnapshot,
       disableSync,

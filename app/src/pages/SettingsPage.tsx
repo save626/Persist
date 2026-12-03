@@ -72,6 +72,7 @@ function syncErrorMessage(error: unknown) {
 export function SettingsPage() {
   const { showToast } = useUI()
   const {
+    canWrite,
     goals,
     planItems,
     waterLog,
@@ -147,11 +148,13 @@ export function SettingsPage() {
   const dailyBrief = normalizeDailyBriefSettings(settings.dailyBrief)
 
   const toggleDailyBrief = (enabled: boolean) => {
+    if (!canWrite()) return
     updateSettings({ dailyBrief: { ...dailyBrief, enabled } })
     setSavedAt('有未保存修改')
   }
 
   const updateDailyBriefTime = (value: string) => {
+    if (!canWrite()) return
     const parsed = parseDailyBriefAt(value)
     if (!parsed) {
       // 空值或非法时间：按契约回落到默认 21:00，并给出可见提示，避免静默保存坏值。
@@ -165,6 +168,7 @@ export function SettingsPage() {
   }
 
   const updateReminder = (id: ReminderId, patch: Partial<Reminder>) => {
+    if (!canWrite()) return
     updateSettings({
       reminders: reminders.map((reminder) =>
         reminder.id === id ? { ...reminder, ...patch } : reminder,
@@ -176,6 +180,7 @@ export function SettingsPage() {
   const saveSettings = (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
+    if (!canWrite()) return
     setSaving(true)
     window.setTimeout(() => {
       setSaving(false)
@@ -282,6 +287,10 @@ export function SettingsPage() {
     if (!file) return
     setImportName(file.name)
     setImportError('')
+    if (!canWrite()) {
+      input.value = ''
+      return
+    }
 
     try {
       const extension = file.name.split('.').pop()?.toLowerCase()
@@ -521,12 +530,19 @@ export function SettingsPage() {
             <span className="dot" />
             {savedAt}
           </span>
-          <button className="btn primary" type="submit" disabled={saving}>
+          <button className="btn primary" type="submit" disabled={saving || isDemo}>
             <Icon name="check" className="icon-sm" />
-            {saving ? '保存中…' : '保存设置'}
+            {isDemo ? '只读演示' : saving ? '保存中…' : '保存设置'}
           </button>
         </div>
       </header>
+
+      {isDemo && (
+        <p className="settings-inline-note settings-demo-note" role="note">
+          <Icon name="lock" className="icon-sm" />
+          当前为只读演示：设置、导入、快照与同步操作已禁用；导出备份不会修改数据，仍可使用。
+        </p>
+      )}
 
       <section className="settings-hero" aria-label="本地优先设置概览">
         <div className="settings-hero-main">
@@ -594,7 +610,7 @@ export function SettingsPage() {
                     label="提醒时间"
                     ariaLabel={`${reminder.title}时间`}
                     value={reminder.time}
-                    disabled={!reminder.enabled}
+                    disabled={isDemo || !reminder.enabled}
                     helper={timeLabel(reminder.time)}
                     onChange={(time) => updateReminder(reminder.id, { time })}
                   />
@@ -603,6 +619,7 @@ export function SettingsPage() {
                       className="toggle-input"
                       type="checkbox"
                       checked={reminder.enabled}
+                      disabled={isDemo}
                       aria-label={`启用${reminder.title}`}
                       onChange={(event) =>
                         updateReminder(reminder.id, { enabled: event.target.checked })
@@ -683,6 +700,7 @@ export function SettingsPage() {
                   className="toggle-input"
                   type="checkbox"
                   checked={aiConsent}
+                  disabled={isDemo}
                   onChange={(event) => {
                     setAiConsent(event.target.checked)
                     setSavedAt('有未保存修改')
@@ -699,6 +717,7 @@ export function SettingsPage() {
                   className="toggle-input"
                   type="checkbox"
                   checked={summaryOnly}
+                  disabled={isDemo}
                   onChange={(event) => {
                     updateSettings({ summaryOnly: event.target.checked })
                     setSavedAt('有未保存修改')
@@ -717,6 +736,7 @@ export function SettingsPage() {
                   <input
                     type="checkbox"
                     checked={sources[source]}
+                    disabled={isDemo}
                     onChange={(event) => {
                       updateSettings({ sources: { ...sources, [source]: event.target.checked } })
                       setSavedAt('有未保存修改')
@@ -764,7 +784,7 @@ export function SettingsPage() {
                 </span>
                 <Icon name="chev" className="icon-sm" />
               </button>
-              <button className="settings-data-action" type="button" onClick={loadCompleteDemoData}>
+              <button className="settings-data-action" type="button" onClick={loadCompleteDemoData} disabled={isDemo}>
                 <span>
                   <Icon name="today" />
                 </span>
@@ -777,6 +797,7 @@ export function SettingsPage() {
               <button
                 className="settings-data-action"
                 type="button"
+                disabled={isDemo}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <span>
@@ -793,6 +814,7 @@ export function SettingsPage() {
                 className="settings-file-input"
                 type="file"
                 accept=".csv,.json"
+                disabled={isDemo}
                 onChange={selectImportFile}
               />
             </div>
@@ -810,7 +832,7 @@ export function SettingsPage() {
                     : '尚未生成快照'}
                 </strong>
               </div>
-              <button className="btn quiet" type="button" onClick={generateSnapshot}>
+              <button className="btn quiet" type="button" onClick={generateSnapshot} disabled={isDemo}>
                 立即生成快照
               </button>
             </div>

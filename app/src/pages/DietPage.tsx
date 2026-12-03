@@ -488,6 +488,7 @@ function AiNutritionSheet({
 }
 export function DietPage() {
   const {
+    canWrite,
     meals,
     setMeals,
     waterLiters,
@@ -617,13 +618,37 @@ export function DietPage() {
     request: observationRequest,
     dateKey: today,
   })
+  const proteinPct = Math.round((totals.protein / DEMO_TARGETS.protein) * 100)
+  /** 演示数据的结论必须跟着数据走：蛋白质已达标 / 晚餐已记录时不能再给「补晚餐」的建议。 */
+  const demoObservation = useMemo(() => {
+    const dinner = meals.find((meal) => meal.id === 'dinner')
+    const dinnerLogged = Boolean(dinner && dinner.entries.length > 0)
+    if (proteinPct >= 100) {
+      return {
+        title: '蛋白质已达标',
+        summary: `今日蛋白质 ${Math.round(totals.protein)} g，已达到 ${DEMO_TARGETS.protein} g 目标的 ${proteinPct}%${
+          dinnerLogged ? '，晚餐也已记录' : ''
+        }。接下来优先保证蔬菜、主食与饮水的节奏，不必再额外加高蛋白。`,
+      }
+    }
+    if (dinnerLogged) {
+      return {
+        title: '蛋白质仍有缺口',
+        summary: `目前蛋白质约占目标的 ${proteinPct}%。晚餐已记录，可在加餐里补一份酸奶、鸡蛋或豆制品，不必推翻整天安排。`,
+      }
+    }
+    return {
+      title: '晚餐优先补齐蛋白质',
+      summary: `目前蛋白质摄入约占目标的 ${proteinPct}%。晚餐可以安排一份鱼、虾或豆制品，同时保留蔬菜和适量主食。`,
+    }
+  }, [meals, proteinPct, totals.protein])
   const localObservationTitle = isDemo
-    ? '晚餐优先补齐蛋白质'
+    ? demoObservation.title
     : foodEntryCount === 0
       ? '记录一餐后生成观察。'
       : '今日饮食观察已更新。'
   const localObservationSummary = isDemo
-    ? `目前蛋白质摄入约占目标的 ${Math.round((totals.protein / DEMO_TARGETS.protein) * 100)}%。晚餐可以安排一份鱼、虾或豆制品，同时保留蔬菜和适量主食。`
+    ? demoObservation.summary
     : foodEntryCount === 0
       ? '今天尚无饮食记录。先记录真实餐次，再生成观察。'
       : `今天已记录 ${mealCount} 餐、${foodEntryCount} 个食物条目；观察只基于这些记录，不预设热量或蛋白质目标。`
@@ -640,13 +665,16 @@ export function DietPage() {
             ? '真实 AI 暂时不可用，本次显示本地规则建议。'
             : '记录食物并开启饮食数据授权后，可使用真实 AI 观察。'
 
+  /** 演示模式只读：任何写入前先过门禁，避免「提示成功但数据没变」。 */
   const recordWater = (milliliters: number) => {
+    if (!canWrite()) return
     addWater(milliliters)
     showToast(`已记录 ${milliliters} ml 饮水`)
   }
 
   const handleUndoWater = () => {
     if (lastWaterMilliliters === null) return
+    if (!canWrite()) return
     undoWater()
     showToast(`已撤销 ${lastWaterMilliliters} ml 饮水`)
   }
@@ -662,16 +690,19 @@ export function DietPage() {
     setCustomWater('')
   }
 
-  const addFood = (mealId: MealId, entry: FoodEntry) => {
+  const addFood = (mealId: MealId, entry: FoodEntry, options?: { silent?: boolean }) => {
+    if (!canWrite()) return false
     setMeals((current) =>
       current.map((meal) =>
         meal.id === mealId ? { ...meal, entries: [...meal.entries, entry] } : meal,
       ),
     )
-    showToast(`已将 ${entry.name} 添加到${MEAL_LABELS[mealId]}`)
+    if (!options?.silent) showToast(`已将 ${entry.name} 添加到${MEAL_LABELS[mealId]}`)
+    return true
   }
 
   const removeFood = (mealId: MealId, entryId: string) => {
+    if (!canWrite()) return
     const removed = meals
       .find((meal) => meal.id === mealId)
       ?.entries.find((entry) => entry.id === entryId)
@@ -686,7 +717,7 @@ export function DietPage() {
   }
 
   const registerAiFood = (mealId: MealId, entry: FoodEntry) => {
-    addFood(mealId, entry)
+    if (!addFood(mealId, entry, { silent: true })) return
     showToast(`已核对并登记 ${entry.name}`)
   }
 
@@ -810,7 +841,7 @@ export function DietPage() {
                     {(Math.round(waterMilliliters / 100) / 10).toFixed(1)}
                   </span>
                   <span className="metric-denom">
-                    {isDemo ? `/ ${DEMO_TARGETS.waterLiters.toFixed(1)} L` : '目标未设置'}
+                    {isDemo ? `/ ${DEMO_TARGETS.waterLiters.toFixed(2)} L` : '目标未设置'}
                   </span>
                 </div>
                 <div className="track">
@@ -981,7 +1012,7 @@ export function DietPage() {
                       </strong>
                       <span>
                         今日已喝 {waterMilliliters.toLocaleString('zh-CN')} ml ·{' '}
-                        {isDemo ? `目标 ${DEMO_TARGETS.waterLiters.toFixed(1)} L` : '目标未设置'}
+                        {isDemo ? `目标 ${DEMO_TARGETS.waterLiters.toFixed(2)} L` : '目标未设置'}
                       </span>
                     </div>
                   </div>
@@ -1228,7 +1259,7 @@ export function DietPage() {
             {
               label: '饮水量',
               value: `${waterDisplayLiters} L`,
-              detail: isDemo ? `目标 ${DEMO_TARGETS.waterLiters.toFixed(1)} L` : '未设置目标',
+              detail: isDemo ? `目标 ${DEMO_TARGETS.waterLiters.toFixed(2)} L` : '未设置目标',
             },
             {
               label: '已记录餐次',

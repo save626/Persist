@@ -57,6 +57,7 @@ function buildContextValue(
   overrides: Partial<MockDataContextValue> = {},
 ): MockDataContextValue {
   return {
+    canWrite: () => true,
     goals: [],
     addGoal: vi.fn(),
     updateGoal: vi.fn(),
@@ -453,6 +454,17 @@ describe('SettingsPage 危险操作的模式口径', () => {
     expect(screen.queryByRole('heading', { name: '清空本机设置' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '重新开始体验' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '清空本机数据' })).not.toBeInTheDocument()
+  })
+
+  it('demo 直接禁用全部设置写入控件，但保留只读导出', () => {
+    renderSettings(INITIAL_SETTINGS, {}, 'demo')
+
+    expect(screen.getByRole('button', { name: '只读演示' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /加载完整演示数据/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /导入 CSV \/ JSON/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /生成.*快照/ })).toBeDisabled()
+    screen.getAllByRole('checkbox').forEach((checkbox) => expect(checkbox).toBeDisabled())
+    expect(screen.getByRole('button', { name: /导出 JSON 备份/ })).toBeEnabled()
   })
 
   it('owner 保持原文案与确认弹层', async () => {

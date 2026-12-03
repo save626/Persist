@@ -307,4 +307,8 @@
   .surface-form-actions-right .btn {
     width: 100%;
   }
+
+  .today-empty-actions .btn:last-child {
+    grid-column: 1 / -1;
+  }
 }

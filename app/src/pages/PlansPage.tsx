@@ -44,6 +44,7 @@ interface PlansDraftState {
 export function PlansPage() {
   const runtime = useRuntimeMode()
   const {
+    canWrite,
     profile,
     updateProfile,
     longTermPlans,
@@ -109,6 +110,7 @@ export function PlansPage() {
 
   const handleConfirmDraft = (draft: LongTermPlanDraft) => {
     if (!draftSheet) return
+    if (!canWrite()) return
     const created = addLongTermPlan(draft)
     if (!created) {
       showToast('草案没有保存：标题或每周目标还不完整。')
@@ -137,12 +139,14 @@ export function PlansPage() {
 
   const confirmArchive = () => {
     if (!pendingArchive) return
+    if (!canWrite()) return
     archiveLongTermPlan(pendingArchive.id)
     showToast(`已归档「${pendingArchive.title}」`)
     setPendingArchive(null)
   }
 
   const applyActivate = (plan: LongTermPlan) => {
+    if (!canWrite()) return
     activatePlan(plan.id)
     setPendingActivate(null)
     showToast(

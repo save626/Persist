@@ -119,6 +119,7 @@ const PROFILE: ProfileData = {
 
 function buildContextValue(overrides: Partial<MockDataContextValue> = {}): MockDataContextValue {
   return {
+    canWrite: () => true,
     goals: [],
     addGoal: vi.fn(),
     updateGoal: vi.fn(),

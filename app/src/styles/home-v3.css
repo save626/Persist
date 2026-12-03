@@ -1381,6 +1381,16 @@ h1 {
   }
 }
 @media (max-width: 900px) {
+  /* 底部吸底导航会盖住停在视口底部的表单控件：给滚动容器留出滚动内边距，
+     并让获得焦点的控件带 scroll-margin，键盘 Tab 与脚本聚焦都不会落到导航条下面。 */
+  html {
+    scroll-padding-top: 74px;
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus {
+    scroll-margin-top: 74px;
+    scroll-margin-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
   body {
     background:
       radial-gradient(circle at 18% -10%, rgba(255, 255, 255, 0.92), transparent 38%), var(--bg);
@@ -1701,8 +1711,13 @@ h1 {
     font-size: 8px;
   }
   .countdown-meta {
+    flex-direction: column;
+    gap: 2px;
     font-size: 9px;
     line-height: 1.35;
+  }
+  .countdown-meta span:last-child {
+    text-align: left;
   }
 }
 @media (max-width: 360px) {
