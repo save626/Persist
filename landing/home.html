@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
   <meta name="theme-color" content="#f4f7f9">
 <title>Persist · 把每天的碎片写下来，晚上看懂自己</title>
 <meta name="description" content="健身、饮食、学习记在同一处。晚上不用自己算，Persist 把这一天的记录写成一段人话。记录先存在你的设备上。">
@@ -540,13 +540,14 @@
   .site-info{display:inline-block}
   .site-info-links{display:inline-block}
   .site-info a{
-    color:var(--muted);text-decoration:none;
+    color:var(--muted);text-decoration:none;white-space:nowrap;
     border-bottom:1px solid var(--line2);padding-bottom:1px;
     transition:color .2s,border-color .2s;
   }
   .site-info a:hover{color:var(--accent-ink);border-bottom-color:var(--accent-ink)}
   .site-info-sep{margin:0 8px;color:var(--line2)}
   .site-info-pending{color:var(--faint)}
+  .site-info-police-icon{display:inline-block;width:18px;height:20px;margin-right:4px;vertical-align:-5px;object-fit:contain}
 
   /* ---------- 15. 提示条 ---------- */
   .toast{
@@ -1157,7 +1158,7 @@
       <span>记录先存在你的设备上</span>
     </div>
     <div class="foot-compliance">
-      <span class="site-info"><!--site-info--><span class="site-info-links"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer noopener">豫ICP备2026060824号</a></span><!--/site-info--></span>
+      <span class="site-info"><!--site-info--><span class="site-info-links"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer noopener"><span>豫ICP备2026060824号</span></a><span class="site-info-sep">·</span><a href="https://beian.mps.gov.cn/#/query/webSearch?code=41168102000285" target="_blank" rel="noreferrer noopener"><img class="site-info-police-icon" src="../assets/police-beian.v1.png" alt="" width="18" height="20"><span>豫公网安备41168102000285号</span></a></span><!--/site-info--></span>
     </div>
   </div>
 </footer>

@@ -35,7 +35,16 @@ export function SiteInfoFooter() {
         <span key={link.href}>
           {index > 0 && <span className="site-info-sep">·</span>}
           <a href={link.href} target="_blank" rel="noreferrer noopener">
-            {link.label}
+            {link.href.includes('beian.mps.gov.cn') && (
+              <img
+                className="site-info-police-icon"
+                src="/assets/police-beian.v1.png"
+                alt=""
+                width="18"
+                height="20"
+              />
+            )}
+            <span>{link.label}</span>
           </a>
         </span>
       ))}

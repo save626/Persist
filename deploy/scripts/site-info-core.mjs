@@ -63,9 +63,10 @@ export function siteInfoLinks(info) {
     })
   }
   if (info.policeNumber) {
+    const code = info.policeNumber.match(/\d+/)?.[0] ?? ''
     links.push({
       label: info.policeNumber,
-      href: 'https://beian.mps.gov.cn/',
+      href: `https://beian.mps.gov.cn/#/query/webSearch?code=${code}`,
     })
   }
   return links
@@ -96,10 +97,12 @@ export function siteInfoRender(info) {
   return {
     className: 'site-info-links',
     html: links
-      .map(
-        (link) =>
-          `<a href="${link.href}" target="_blank" rel="noreferrer noopener">${link.label}</a>`,
-      )
+      .map((link) => {
+        const icon = link.href.includes('beian.mps.gov.cn')
+          ? '<img class="site-info-police-icon" src="../assets/police-beian.v1.png" alt="" width="18" height="20">'
+          : ''
+        return `<a href="${link.href}" target="_blank" rel="noreferrer noopener">${icon}<span>${link.label}</span></a>`
+      })
       .join('<span class="site-info-sep">·</span>'),
   }
 }

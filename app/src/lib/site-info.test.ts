@@ -21,7 +21,10 @@ describe('siteInfoLinks', () => {
   it('只有公安编号时只给一条链接，指向公安部', () => {
     const links = siteInfoLinks({ icpNumber: '', policeNumber: '浙公网安备33010602000000号' })
     expect(links).toEqual([
-      { label: '浙公网安备33010602000000号', href: 'https://beian.mps.gov.cn/' },
+      {
+        label: '浙公网安备33010602000000号',
+        href: 'https://beian.mps.gov.cn/#/query/webSearch?code=33010602000000',
+      },
     ])
   })
 
@@ -32,7 +35,7 @@ describe('siteInfoLinks', () => {
     })
     expect(links.map((link) => link.href)).toEqual([
       'https://beian.miit.gov.cn/',
-      'https://beian.mps.gov.cn/',
+      'https://beian.mps.gov.cn/#/query/webSearch?code=33010602000000',
     ])
   })
 })

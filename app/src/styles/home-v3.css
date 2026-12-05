@@ -233,6 +233,7 @@ svg {
 }
 .site-info a {
   color: var(--muted);
+  white-space: nowrap;
   border-bottom: 1px solid var(--line2);
   padding-bottom: 1px;
   transition:
@@ -249,6 +250,14 @@ svg {
 }
 .site-info-links {
   display: inline-block;
+}
+.site-info-police-icon {
+  display: inline-block;
+  width: 18px;
+  height: 20px;
+  margin-right: 4px;
+  vertical-align: -5px;
+  object-fit: contain;
 }
 .site-info-pending {
   color: var(--faint);

@@ -965,11 +965,13 @@
 
   
     .footer .site-info a {
-      color: inherit; text-decoration: none;
+      color: inherit; text-decoration: none; white-space: nowrap;
       border-bottom: 1px solid rgba(233, 242, 247, .22);
       transition: color .2s, border-color .2s;
     }
     .footer .site-info a:hover { color: #eaf3f8; border-color: rgba(233, 242, 247, .5); }
+    .footer .site-info-sep { margin: 0 8px; opacity: .55; }
+    .footer .site-info-police-icon { display: inline-block; width: 18px; height: 20px; margin-right: 4px; vertical-align: -5px; object-fit: contain; }
   </style>
   <style>
     /* 三维加载失败 / 上下文丢失时的静态兜底：默认不占位，只在 .is-fallback 时显示 */
@@ -1248,7 +1250,7 @@
           <a class="contact-link" href="https://www.wpersist.top/home.html" target="_blank" rel="noopener noreferrer"><div><small class="mono">PRODUCT / PERSIST</small><strong>进入产品介绍</strong></div><span>↗</span></a>
           <button class="contact-link js-open-case" type="button" style="border-left:0;border-top:0;border-bottom:0;background:none;text-align:left;color:inherit;cursor:pointer"><div><small class="mono">CASE STUDY</small><strong>阅读 Persist 完整案例</strong></div><span>→</span></button>
         </div>
-        <footer class="footer"><span>© 2026 WU. DESIGNED &amp; BUILT WITH AI COLLABORATION.</span><span>HTML · CSS · JAVASCRIPT / DEMO VERSION</span><!--site-info--><span class="site-info site-info-links"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer noopener">豫ICP备2026060824号</a></span><!--/site-info--></footer>
+        <footer class="footer"><span>© 2026 WU. DESIGNED &amp; BUILT WITH AI COLLABORATION.</span><span>HTML · CSS · JAVASCRIPT / DEMO VERSION</span><!--site-info--><span class="site-info site-info-links"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer noopener"><span>豫ICP备2026060824号</span></a><span class="site-info-sep">·</span><a href="https://beian.mps.gov.cn/#/query/webSearch?code=41168102000285" target="_blank" rel="noreferrer noopener"><img class="site-info-police-icon" src="/assets/police-beian.v1.png" alt="" width="18" height="20"><span>豫公网安备41168102000285号</span></a></span><!--/site-info--></footer>
         <!-- 备案号：部署时从 deploy/ 唯一来源同步 ICP 号并链工信部；公安备案号未下发前不出现任何编号或占位 -->
       </div>
     </section>

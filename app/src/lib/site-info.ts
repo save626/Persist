@@ -63,7 +63,11 @@ export function siteInfoLinks(info: SiteInfo): SiteInfoLink[] {
     links.push({ label: info.icpNumber, href: 'https://beian.miit.gov.cn/' })
   }
   if (info.policeNumber) {
-    links.push({ label: info.policeNumber, href: 'https://beian.mps.gov.cn/' })
+    const code = info.policeNumber.match(/\d+/)?.[0] ?? ''
+    links.push({
+      label: info.policeNumber,
+      href: `https://beian.mps.gov.cn/#/query/webSearch?code=${code}`,
+    })
   }
   return links
 }

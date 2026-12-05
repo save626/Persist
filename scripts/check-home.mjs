@@ -11,7 +11,7 @@
 //   · prefers-reduced-motion 下内容直接可见、不空屏
 //   · FAQ / 技术细节用原生 <details>，可展开、键盘可达
 //   · CTA 指向真实存在的入口（demo / guest），不放死链
-//   · 零外部请求、零 <img>（方案 Q2：真实产品留在 demo/体验入口里）
+//   · 零外部请求；产品展示零 <img>（公安备案图标例外）
 //   · 关键色对对比度达标（正文 4.5 / 图形 3.0）
 //
 // 用法：
@@ -132,11 +132,11 @@ function checkSource(html) {
   if (ext.length) fail('页面里有外部资源请求', ext.join(' | '))
   else ok('零外部资源请求（canonical / og / twitter 的绝对 URL 已放行）')
 
-  // 零 <img>：方案 Q2 拍板 —— 真实产品留在「看演示 / 自己试试」入口里，
-  // 首页继续用纯 CSS/SVG 示意展示产品内容。
-  const imgs = [...html.matchAll(/<img\b/gi)].length
-  if (imgs) fail(`页面里有 ${imgs} 个 <img>`, 'Q2 拍板：首页展示沿用纯 CSS 示意')
-  else ok('零 <img>（纯 CSS/SVG 示意）')
+  // 产品展示保持纯 CSS/SVG；页脚的公安备案图标是合规信息，不属于产品截图。
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map((match) => match[0])
+  const productImgs = imgs.filter((tag) => !tag.includes('class="site-info-police-icon"'))
+  if (productImgs.length) fail(`产品展示里有 ${productImgs.length} 个 <img>`, 'Q2 拍板：首页展示沿用纯 CSS 示意')
+  else ok('产品展示零 <img>（仅允许公安备案图标，产品内容为纯 CSS/SVG）')
 
   // 禁用词表（方案 §1.5）——只允许出现在 #tech 段内
   const techStart = html.indexOf('id="tech"')
