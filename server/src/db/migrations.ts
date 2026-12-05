@@ -12,8 +12,8 @@ import type { Db } from './driver.js'
  *
  * v3（P0 Step 2）：AI 调用配额与审计。`ai_usage` 按 (凭据, 本地日期) 累计次数，
  * `ai_calls` 记每一次调用的结果、状态码、耗时与 IP 哈希。
- * 这两张表**不参与账号删除清理**：它们是服务端运维事实（谁在花作者的钱），不属于用户
- * 业务数据；`ai_calls` 里也没有任何请求正文，删账号时留着不构成隐私残留。
+ * 这两张表不含请求正文；删账号时 `ai_calls.key_id` 置为 `deleted`、`ai_usage` 对应行删除
+ * （2026-12-05 安全审查：账号标识不能永久留在运维表里）。
  *
  * v4（P5-2）：数据操作审计。`ai_calls` 只覆盖「谁调了模型」，账号与同步侧的破坏性动作
  * （建设备、吊销设备、删账号、建快照、恢复快照、导出）此前只落在 journald 日志里，
@@ -34,7 +34,7 @@ export interface Migration {
 }
 
 /** 当前代码期望的 schema 版本；`/api/health` 会带出去，方便对比线上库。 */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 const PULL_COLUMNS = `
   payload_json TEXT NOT NULL,
@@ -289,6 +289,16 @@ export const MIGRATIONS: Migration[] = [
       pullIndex('reports'),
       // 报告按日期取：前端「历史报告」列表按 date 倒序，聚合侧也只读这一列。
       dateIndex('reports', 'date'),
+    ],
+  },
+  {
+    version: 6,
+    name: 'ai_usage_reserved_tokens',
+    statements: [
+      // 2026-12-05 安全审查：token 配额从事后记账改为「预占 + 结算」。
+      // reserved_tokens 记「在途请求的预估用量」，判余时一并计入，
+      // 并发请求不能同时看到「额度未用完」而集体放行。
+      'ALTER TABLE ai_usage ADD COLUMN reserved_tokens INTEGER NOT NULL DEFAULT 0',
     ],
   },
 ]

@@ -17,7 +17,7 @@ import type {
   ReportFactsV2,
 } from '@persist/shared/contract/analysis'
 import { ANALYSIS_REPORT_TYPE, DATA_RETENTION } from '@persist/shared/contract/analysis'
-import { buildAnalysisFacts, isAiConsentOff } from './facts.js'
+import { buildAnalysisFacts, hasExplicitAiConsent } from './facts.js'
 import { buildAnalysisMetrics } from './metrics.js'
 import { buildRulesContent } from './rules.js'
 
@@ -178,8 +178,9 @@ export function loadAnalysisFacts(
   rangeDays: AnalysisRangeDays,
   now: number,
 ): ReportFactsV2 {
-  if (isAiConsentOff(db, userId)) {
-    throw new AnalysisFailure('consent_off', '你在档案页关闭了 AI 分析授权，先开启后再生成。')
+  // fail-closed（2026-12-05 安全审查）：只有明确同意才生成；档案缺失同样拒绝。
+  if (!hasExplicitAiConsent(db, userId)) {
+    throw new AnalysisFailure('consent_off', 'AI 分析授权未开启或已关闭，先开启后再生成。')
   }
 
   const facts = buildAnalysisFacts(db, userId, { rangeDays, now })

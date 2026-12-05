@@ -114,6 +114,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   registerAccountDeletionRoute(app, {
     db: db.db,
     backupDir: options.config.backupDir,
+    dbPath: options.config.dbPath,
     limiter: syncLimiter,
     now,
   })

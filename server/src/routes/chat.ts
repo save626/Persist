@@ -2,7 +2,7 @@ import { AiError, type AiClient, type AiTokenUsage } from '../ai/deepseek.js'
 import { sanitizeExtraction } from '../ai/extract.js'
 import { buildChatMessages, buildExtractionMessages } from '../ai/prompts.js'
 import { recordAiCall, type AiCallResult } from '../ai/ai-audit.js'
-import { addAiTokens } from '../ai/ai-usage.js'
+import { estimateAiPromptTokens, settleAiTokens } from '../ai/ai-usage.js'
 import type { ServerConfig } from '../config.js'
 import { errorBody, parseChatRequest, type ChatStreamEvent } from '../contract.js'
 import type { Db } from '../db/driver.js'
@@ -153,16 +153,18 @@ export function registerChatRoute(app: FastifyInstance, options: ChatRouteOption
 
     // 日配额（P0 Step 2）。放在 IP 限流之后：短时突发先被限流挡住，避免一个脚本
     // 用光整天的额度；预占的额度失败不退还。
-    if (
-      !enforceAiQuota({
-        db: options.db,
-        config: options.config,
-        gate,
-        request,
-        reply,
-        now: options.now,
-      })
-    ) {
+    // token 预占 = 输入字符保守估算 + 两次调用的输出上限（流式 1600 + 抽取 900）。
+    const quota = enforceAiQuota({
+      db: options.db,
+      config: options.config,
+      gate,
+      reserveTokens:
+        estimateAiPromptTokens(JSON.stringify(parsed.value).length) + 1_600 + 900,
+      request,
+      reply,
+      now: options.now,
+    })
+    if (!quota) {
       return reply
     }
 
@@ -247,12 +249,13 @@ export function registerChatRoute(app: FastifyInstance, options: ChatRouteOption
     } finally {
       clearInterval(heartbeat)
       if (!response.writableEnded) response.end()
-      // token 记账（P0 Step 3）：两维配额都关掉时不写库（回滚路径不留空行）。
+      // token 结算：释放预占、记入真实用量；拿不到 usage 时保留预占（保守计费）。
       if (options.config.aiDailyLimit > 0 || options.config.aiDailyTokens > 0) {
-        addAiTokens(
+        settleAiTokens(
           options.db,
           {
             keyId: gate.keyId,
+            reserved: quota.reservedTokens,
             promptTokens: tokens.prompt,
             completionTokens: tokens.completion,
             now: options.now,

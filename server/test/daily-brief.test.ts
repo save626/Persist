@@ -17,6 +17,7 @@ import {
   fakeAi,
   seedRecords,
   seedSettings,
+  seedProfile,
   seedUser,
   validContent,
 } from './helpers/analysis-fixtures.js'
@@ -36,6 +37,8 @@ function makeDb(seed = true): Db {
   const db = openDatabase({ path: ':memory:' })
   migrate(db)
   seedUser(db)
+  // 授权 fail-closed（2026-12-05）：默认落一份「已同意」档案。
+  seedProfile(db, USER, {}, 500)
   if (seed) seedRecords(db, USER)
   return db
 }

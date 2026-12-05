@@ -57,6 +57,9 @@ async function setup(options: SetupOptions = {}): Promise<Env> {
   const registered = await app.inject({ method: 'POST', url: '/api/v1/devices', payload: {} })
   expect(registered.statusCode).toBe(201)
   const account = registered.json<{ userId: string; token: string }>()
+  // 授权 fail-closed（2026-12-05）：先落一份「已同意」档案；updatedAt 取小值，
+  // 用例里显式 seedProfile（如 aiConsent: false）仍能按 LWW 覆盖。
+  seedProfile(db.db, account.userId, {}, 500)
   if (options.seed !== false) seedRecords(db.db, account.userId)
   return { app, db, ai, token: account.token, userId: account.userId }
 }

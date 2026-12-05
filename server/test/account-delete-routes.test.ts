@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { AccountDeleteResponse } from '@persist/shared/contract/account'
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
-import { createBackup, checksumPath } from '../src/db/backup.js'
+import { createBackup, checksumPath, listBackups } from '../src/db/backup.js'
 import { openPersistDatabase, type PersistDatabase } from '../src/db/index.js'
 import { recordSyncOp } from '../src/db/repositories/sync-ops.js'
 import { upsertEntity } from '../src/db/repositories/entities.js'
@@ -395,7 +395,7 @@ describe('DELETE /api/v1/account', () => {
     expect(secondExport.statusCode).toBe(200)
   })
 
-  it('多账号且存在整库快照时返回 409，数据库与文件均不变', async () => {
+  it('多账号且存在整库快照时轮换快照后放行删除，其他账号不受影响', async () => {
     const env = await setup(true)
     const first = await register(env)
     const second = await register(env)
@@ -410,20 +410,25 @@ describe('DELETE /api/v1/account', () => {
     })
 
     const response = await deleteRequest(env, first.token, { confirm: true })
-    expect(response.statusCode).toBe(409)
+    expect(response.statusCode).toBe(200)
     expect(response.headers['cache-control']).toBe('no-store')
-    expect(response.json()).toMatchObject({ error: { code: 'account_delete_blocked' } })
-    expect(userExists(env, first.userId)).toBe(true)
-    expect(countForUser(env, 'profiles', first.userId)).toBe(1)
-    expect(existsSync(backup.path)).toBe(true)
-    expect(existsSync(checksumPath(backup.path))).toBe(true)
+    // 被删账号没了，其他账号原样保留。
+    expect(userExists(env, first.userId)).toBe(false)
+    expect(userExists(env, second.userId)).toBe(true)
+    expect(countForUser(env, 'profiles', second.userId)).toBe(1)
+    // 含被删账号数据的旧快照被清掉，替换为删除后的新快照。
+    expect(existsSync(backup.path)).toBe(false)
+    expect(existsSync(checksumPath(backup.path))).toBe(false)
+    const remaining = listBackups(env.backupDir)
+    expect(remaining.length).toBe(1)
+    expect(remaining[0]?.createdAt).toBeGreaterThan(NOW)
 
-    const firstExport = await env.app.inject({
+    const secondExport = await env.app.inject({
       method: 'GET',
       url: '/api/v1/export',
-      headers: auth(first.token),
+      headers: auth(second.token),
     })
-    expect(firstExport.statusCode).toBe(200)
+    expect(secondExport.statusCode).toBe(200)
   })
 
   it('单账号删除时清理规范快照与旁车，不碰无关文件或非规范 sqlite', async () => {

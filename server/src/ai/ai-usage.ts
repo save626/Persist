@@ -20,11 +20,12 @@ import type { Db } from '../db/driver.js'
  * 次数是**预占**：请求进入网关就 +1，失败不退还。理由是失败请求同样消耗了
  * 作者的钱（上游可能已经计费），且「失败可退」会给攻击者一个把配额刷回来的口子。
  *
- * token 无法预占（生成前不知道会长多少），所以是**事后记账 + 事前判余**：
- * 进门时比对「已记账的量」，出门时把这次实际用量加进去。代价是最后一个请求可以把
- * 当日总量顶过上限一截（最多一次请求的量，输入受 `maxPromptChars` 约束、输出受
- * `max_tokens` 约束）；个人使用量级下这比「按估算预留」更简单也更准。
- * 失败请求漏记的部分（流被中途 abort 时拿不到 usage）同样是**少算**，不会多算。
+ * token 是**预占 + 结算**（2026-12-05 安全审查修复）：进门时按「输入字符估算 + 输出
+ * max_tokens 上限」预占一份保守额度并计入判余，出门时释放预占、记入真实用量。
+ * 并发请求各自预占，不能同时看到「额度未用完」而集体放行；预占不足导致的超限
+ * 至多是单个请求的估算误差，不再是一整批并发请求。
+ * 拿不到 usage（流被中途 abort）时**不释放预占**：宁可高估成本，也不给「掐断流
+ * 就能白嫖」留口子。预占按天滚动，次日自然清零。
  */
 
 /** 门没有识别出身份时的计数归属。 */
@@ -37,6 +38,8 @@ export interface AiQuotaOptions {
   requestLimit: number
   /** 每日 token 上限（输入 + 输出）；`<= 0` 表示这一维不设限。 */
   tokenLimit?: number
+  /** 本次请求预占的 token 估算（输入估算 + 输出上限）；缺省 0。 */
+  reserveTokens?: number
   now: () => number
 }
 
@@ -50,9 +53,11 @@ export interface AiQuotaDecision {
   /** 本次请求之后的当日已用次数（被拒时是当前已用数）。 */
   used: number
   limit: number
-  /** 当日已记账 token（被拒时是当前值）。 */
+  /** 当日已记账 + 在途预占 token（被拒时是当前值）。 */
   tokensUsed: number
   tokenLimit: number
+  /** 本次请求实际预占的 token 数（被拒或配额关闭时为 0），结算时原样传回。 */
+  reservedTokens: number
   /** 额度重置时刻（次日零点，服务器本地时区）。用于 429 的 `retry-after`。 */
   resetAt: number
 }
@@ -82,7 +87,9 @@ export interface AiUsageSnapshot {
   requests: number
   promptTokens: number
   completionTokens: number
-  /** 输入 + 输出，配额判余用的是这个数。 */
+  /** 在途请求的预占 token。 */
+  reservedTokens: number
+  /** 输入 + 输出 + 在途预占，配额判余用的是这个数。 */
   tokens: number
   updatedAt: number | null
 }
@@ -100,19 +107,22 @@ export function readAiUsage(
       requests: number
       prompt_tokens: number
       completion_tokens: number
+      reserved_tokens: number
       updated_at: number
     }>(
-      'SELECT requests, prompt_tokens, completion_tokens, updated_at FROM ai_usage WHERE key_id = ? AND day = ?',
+      'SELECT requests, prompt_tokens, completion_tokens, reserved_tokens, updated_at FROM ai_usage WHERE key_id = ? AND day = ?',
     )
     .get(keyId, day)
   const promptTokens = row ? Number(row.prompt_tokens) : 0
   const completionTokens = row ? Number(row.completion_tokens) : 0
+  const reservedTokens = row ? Number(row.reserved_tokens) : 0
   return {
     day,
     requests: row ? Number(row.requests) : 0,
     promptTokens,
     completionTokens,
-    tokens: promptTokens + completionTokens,
+    reservedTokens,
+    tokens: promptTokens + completionTokens + reservedTokens,
     updatedAt: row ? Number(row.updated_at) : null,
   }
 }
@@ -142,35 +152,48 @@ export function reserveAiQuota(db: Db, options: AiQuotaOptions): AiQuotaDecision
   const resetAt = nextLocalMidnight(nowMs)
   const limit = bounds(options.requestLimit)
   const tokenLimit = bounds(options.tokenLimit)
-  const base = { used: 0, limit, tokensUsed: 0, tokenLimit, resetAt }
+  const base = { used: 0, limit, tokensUsed: 0, tokenLimit, reservedTokens: 0, resetAt }
   if (limit === 0 && tokenLimit === 0) return { ...base, allowed: true }
 
   const keyId = normalizeKeyId(options.keyId)
   const day = localDayKey(nowMs)
+  const reserve = tokenLimit > 0 ? bounds(options.reserveTokens) : 0
 
   return db.transaction(() => {
     const row = db
-      .prepare<{ requests: number; prompt_tokens: number; completion_tokens: number }>(
-        'SELECT requests, prompt_tokens, completion_tokens FROM ai_usage WHERE key_id = ? AND day = ?',
+      .prepare<{
+        requests: number
+        prompt_tokens: number
+        completion_tokens: number
+        reserved_tokens: number
+      }>(
+        'SELECT requests, prompt_tokens, completion_tokens, reserved_tokens FROM ai_usage WHERE key_id = ? AND day = ?',
       )
       .get(keyId, day)
     const used = row ? Number(row.requests) : 0
-    const tokensUsed = row ? Number(row.prompt_tokens) + Number(row.completion_tokens) : 0
-    const state = { used, limit, tokensUsed, tokenLimit, resetAt }
+    const tokensUsed = row
+      ? Number(row.prompt_tokens) + Number(row.completion_tokens) + Number(row.reserved_tokens)
+      : 0
+    const state = { used, limit, tokensUsed, tokenLimit, reservedTokens: 0, resetAt }
 
-    // 次数先判：它是硬预占，token 是事后记账，同时超限时按次数报更像使用者的直觉。
+    // 次数先判：它是硬预占，token 也是硬预占，同时超限时按次数报更像使用者的直觉。
     if (limit > 0 && used >= limit) return { ...state, allowed: false, reason: 'requests' as const }
-    if (tokenLimit > 0 && tokensUsed >= tokenLimit) {
+    // 预占计入判余：在途请求的估算额度也占坑，并发请求不能集体越过上限。
+    // 已记账量本身到顶时（含未传估算的旧调用形态）同样拒绝。
+    if (tokenLimit > 0 && (tokensUsed >= tokenLimit || tokensUsed + reserve > tokenLimit)) {
       return { ...state, allowed: false, reason: 'tokens' as const }
     }
 
     db.prepare(
-      `INSERT INTO ai_usage (key_id, day, requests, prompt_tokens, completion_tokens, updated_at)
-       VALUES (?, ?, 1, 0, 0, ?)
-       ON CONFLICT(key_id, day) DO UPDATE SET requests = requests + 1, updated_at = excluded.updated_at`,
-    ).run(keyId, day, nowMs)
+      `INSERT INTO ai_usage (key_id, day, requests, prompt_tokens, completion_tokens, reserved_tokens, updated_at)
+       VALUES (?, ?, 1, 0, 0, ?, ?)
+       ON CONFLICT(key_id, day) DO UPDATE SET
+         requests = requests + 1,
+         reserved_tokens = reserved_tokens + excluded.reserved_tokens,
+         updated_at = excluded.updated_at`,
+    ).run(keyId, day, reserve, nowMs)
 
-    return { ...state, used: used + 1, allowed: true }
+    return { ...state, used: used + 1, reservedTokens: reserve, allowed: true }
   })
 }
 
@@ -219,4 +242,77 @@ export function addAiTokens(
 function normalizeKeyId(keyId: string | null | undefined): string {
   const value = keyId?.trim()
   return value && value.length > 0 ? value : ANONYMOUS_KEY_ID
+}
+
+/**
+ * 输入 token 的保守估算：每 2 个字符记 1 个 token。
+ * DeepSeek 对中文约 0.6 token/字、英文约 0.3 token/字符，取 0.5 是偏高的中间值，
+ * 宁可预占偏多（结算时释放），也不给并发超限留缝。
+ */
+export function estimateAiPromptTokens(chars: number): number {
+  return Number.isFinite(chars) && chars > 0 ? Math.ceil(chars / 2) : 0
+}
+
+export interface AiTokenSettlement {
+  keyId?: string | null
+  /** 进门时预占的量（`AiQuotaDecision.reservedTokens`），原样传回。 */
+  reserved: number
+  promptTokens: number
+  completionTokens: number
+  now: () => number
+}
+
+/**
+ * 结算一次调用：释放预占、记入真实用量（2026-12-05 安全审查修复）。
+ *
+ * - 两项真实用量都为 0（上游没给 usage：被 abort、老版本响应）时**不释放预占**：
+ *   保守计费，掐断流不能把预占的额度刷回来；预占按天滚动，次日自然清零。
+ * - 释放与记账在同一事务里，避免「预占已释放、真实量还没记」的中间态被并发钻缝。
+ * - **永不抛错**：结算失败只让当日预占偏多（偏紧），不应把正常请求变成 500。
+ */
+export function settleAiTokens(
+  db: Db,
+  record: AiTokenSettlement,
+  onError?: (error: unknown) => void,
+): void {
+  const promptTokens = bounds(record.promptTokens)
+  const completionTokens = bounds(record.completionTokens)
+  if (promptTokens === 0 && completionTokens === 0) return
+
+  const nowMs = record.now()
+  const keyId = normalizeKeyId(record.keyId)
+  const day = localDayKey(nowMs)
+  const reserved = bounds(record.reserved)
+  try {
+    db.prepare(
+      `INSERT INTO ai_usage (key_id, day, requests, prompt_tokens, completion_tokens, reserved_tokens, updated_at)
+       VALUES (?, ?, 0, ?, ?, 0, ?)
+       ON CONFLICT(key_id, day) DO UPDATE SET
+         prompt_tokens     = prompt_tokens + excluded.prompt_tokens,
+         completion_tokens = completion_tokens + excluded.completion_tokens,
+         reserved_tokens   = MAX(0, reserved_tokens - ?),
+         updated_at        = excluded.updated_at`,
+    ).run(keyId, day, promptTokens, completionTokens, nowMs, reserved)
+  } catch (error) {
+    onError?.(error)
+  }
+}
+
+/**
+ * 按保留期清理 `ai_usage` 的历史行（day 早于 cutoffDay 的整行删除）。
+ * 当日用量与在途预占不受影响；账号删除时该账号的行已被单独清掉。
+ */
+export function pruneAiUsage(db: Db, cutoffDay: string, batchSize = 500): number {
+  let total = 0
+  for (;;) {
+    const changes = db
+      .prepare(
+        `DELETE FROM ai_usage WHERE rowid IN (
+           SELECT rowid FROM ai_usage WHERE day < ? LIMIT ?
+         )`,
+      )
+      .run(cutoffDay, batchSize).changes
+    total += Number(changes)
+    if (Number(changes) < batchSize) return total
+  }
 }

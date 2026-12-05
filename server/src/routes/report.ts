@@ -2,7 +2,7 @@ import { AiError, type AiClient } from '../ai/deepseek.js'
 import { buildReportMessages } from '../ai/prompts.js'
 import { sanitizeReportContent } from '../ai/report.js'
 import { recordAiCall, type AiCallResult } from '../ai/ai-audit.js'
-import { addAiTokens } from '../ai/ai-usage.js'
+import { estimateAiPromptTokens, settleAiTokens } from '../ai/ai-usage.js'
 import type { ServerConfig } from '../config.js'
 import { errorBody, parseReportRequest, type ReportResponse } from '../contract.js'
 import type { Db } from '../db/driver.js'
@@ -71,16 +71,17 @@ export function registerReportRoute(app: FastifyInstance, options: ReportRouteOp
 
     // 日配额（P0 Step 2）。与 /api/chat 共用同一份 `ai_usage`：
     // 两条路由花的是同一个 Key 的钱，分开计数会让人误以为各有 100 次。
-    if (
-      !enforceAiQuota({
-        db: options.db,
-        config: options.config,
-        gate,
-        request,
-        reply,
-        now: options.now,
-      })
-    ) {
+    // token 预占 = 输入字符保守估算 + 单次调用输出上限（默认 1600）。
+    const quota = enforceAiQuota({
+      db: options.db,
+      config: options.config,
+      gate,
+      reserveTokens: estimateAiPromptTokens(JSON.stringify(parsed.value).length) + 1_600,
+      request,
+      reply,
+      now: options.now,
+    })
+    if (!quota) {
       return reply
     }
 
@@ -146,12 +147,13 @@ export function registerReportRoute(app: FastifyInstance, options: ReportRouteOp
         .send(errorBody('ai_failed', UNAVAILABLE_MESSAGE))
     } finally {
       reply.raw.off('close', onClose)
-      // token 记账（P0 Step 3）：两维配额都关掉时不写库。
+      // token 结算：释放预占、记入真实用量；拿不到 usage 时保留预占（保守计费）。
       if (options.config.aiDailyLimit > 0 || options.config.aiDailyTokens > 0) {
-        addAiTokens(
+        settleAiTokens(
           options.db,
           {
             keyId: gate.keyId,
+            reserved: quota.reservedTokens,
             promptTokens: tokens.prompt,
             completionTokens: tokens.completion,
             now: options.now,

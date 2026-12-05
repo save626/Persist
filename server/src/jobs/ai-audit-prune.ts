@@ -3,6 +3,7 @@ import type { Db } from '../db/driver.js'
 import { claimJobRun, finishJobRun } from '../db/repositories/reports.js'
 import { localDateKey, localTimeParts } from '../analysis/time.js'
 import { pruneAiCalls } from '../ai/ai-audit.js'
+import { localDayKey, pruneAiUsage } from '../ai/ai-usage.js'
 import { pruneAuditLog } from '../audit/audit-log.js'
 
 /**
@@ -51,6 +52,8 @@ export type AiAuditPruneOutcome =
       deleted: number
       /** `audit_log` 删除条数。 */
       deletedAudit: number
+      /** `ai_usage` 历史行删除条数（2026-12-05 安全审查：配额账本同样按保留期收敛）。 */
+      deletedUsage: number
       keepDays: number
       keepAuditDays: number
       /** `ai_calls` 的截止时间；`keepDays` 为 0 时这个值没有意义。 */
@@ -81,6 +84,7 @@ export function runAiAuditPrune(deps: AiAuditPruneDeps): AiAuditPruneOutcome {
   const cutoff = nowMs - keepDays * 86_400_000
   try {
     const deleted = keepDays > 0 ? pruneAiCalls(deps.db, cutoff) : 0
+    const deletedUsage = keepDays > 0 ? pruneAiUsage(deps.db, localDayKey(cutoff)) : 0
     const deletedAudit =
       keepAuditDays > 0 ? pruneAuditLog(deps.db, nowMs - keepAuditDays * 86_400_000) : 0
     finishJobRun(deps.db, {
@@ -89,8 +93,11 @@ export function runAiAuditPrune(deps: AiAuditPruneDeps): AiAuditPruneOutcome {
       finishedAt: Math.trunc(deps.now()),
     })
     // 即使删 0 行也记一条：这证明「今天跑过了」，与「任务没启动」是两件事。
-    deps.logger?.info({ deleted, deletedAudit, keepDays, keepAuditDays }, 'audit rows pruned')
-    return { status: 'pruned', deleted, deletedAudit, keepDays, keepAuditDays, cutoff }
+    deps.logger?.info(
+      { deleted, deletedAudit, deletedUsage, keepDays, keepAuditDays },
+      'audit rows pruned',
+    )
+    return { status: 'pruned', deleted, deletedAudit, deletedUsage, keepDays, keepAuditDays, cutoff }
   } catch (error) {
     const message = error instanceof Error ? error.name : 'unknown_error'
     finishJobRun(deps.db, {

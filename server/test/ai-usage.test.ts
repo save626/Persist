@@ -9,6 +9,7 @@ import {
   nextLocalMidnight,
   readAiUsage,
   reserveAiQuota,
+  settleAiTokens,
 } from '../src/ai/ai-usage.js'
 
 function fresh(): Db {
@@ -308,9 +309,94 @@ describe('readAiUsage', () => {
         requests: 0,
         promptTokens: 0,
         completionTokens: 0,
+        reservedTokens: 0,
         tokens: 0,
         updatedAt: null,
       })
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('token 预占与结算（2026-12-05 硬上限）', () => {
+  const now = () => local(2026, 11, 17)
+
+  it('在途预占计入判余：并发请求不能集体越过上限', () => {
+    const db = fresh()
+    try {
+      const first = reserveAiQuota(db, {
+        keyId: 'k1',
+        requestLimit: 10,
+        tokenLimit: 1_000,
+        reserveTokens: 700,
+        now,
+      })
+      expect(first.allowed).toBe(true)
+      expect(first.reservedTokens).toBe(700)
+      // 第二个请求还没等第一个结算：700 在途 + 700 预占 > 1000 → 拒绝。
+      const second = reserveAiQuota(db, {
+        keyId: 'k1',
+        requestLimit: 10,
+        tokenLimit: 1_000,
+        reserveTokens: 700,
+        now,
+      })
+      expect(second.allowed).toBe(false)
+      expect(second.reason).toBe('tokens')
+      expect(readAiUsage(db, { keyId: 'k1', now }).reservedTokens).toBe(700)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('结算释放预占并记入真实用量', () => {
+    const db = fresh()
+    try {
+      const decision = reserveAiQuota(db, {
+        keyId: 'k1',
+        requestLimit: 10,
+        tokenLimit: 1_000,
+        reserveTokens: 700,
+        now,
+      })
+      settleAiTokens(db, {
+        keyId: 'k1',
+        reserved: decision.reservedTokens,
+        promptTokens: 300,
+        completionTokens: 100,
+        now,
+      })
+      const snapshot = readAiUsage(db, { keyId: 'k1', now })
+      expect(snapshot.reservedTokens).toBe(0)
+      expect(snapshot.promptTokens).toBe(300)
+      expect(snapshot.completionTokens).toBe(100)
+      expect(snapshot.tokens).toBe(400)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('拿不到 usage（abort）时不释放预占：掐断流不能刷回额度', () => {
+    const db = fresh()
+    try {
+      const decision = reserveAiQuota(db, {
+        keyId: 'k1',
+        requestLimit: 10,
+        tokenLimit: 1_000,
+        reserveTokens: 700,
+        now,
+      })
+      settleAiTokens(db, {
+        keyId: 'k1',
+        reserved: decision.reservedTokens,
+        promptTokens: 0,
+        completionTokens: 0,
+        now,
+      })
+      const snapshot = readAiUsage(db, { keyId: 'k1', now })
+      expect(snapshot.reservedTokens).toBe(700)
+      expect(snapshot.tokens).toBe(700)
     } finally {
       db.close()
     }

@@ -484,11 +484,11 @@ describe('GET /api/health', () => {
       expect(response.statusCode).toBe(200)
       const body = response.json()
       expect(body.status).toBe('ok')
-      expect(body.service).toBe('persist-server')
-      expect(body.db).toBe('ok')
-      // 2026-11-18 起公网不再暴露迁移版本；需要时用 PRAGMA user_version 查。
-      expect(body.version).toBeUndefined()
       expect(body.ai).toBe('disabled')
+      // 2026-12-05 起公开面只剩 status/ai：服务名、库明细、版本都不再回显。
+      expect(body.service).toBeUndefined()
+      expect(body.db).toBeUndefined()
+      expect(body.version).toBeUndefined()
     } finally {
       await close(env)
     }

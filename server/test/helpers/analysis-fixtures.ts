@@ -117,7 +117,9 @@ export function seedProfile(
   profile: Record<string, unknown>,
   updatedAt = 1_000,
 ): void {
-  upsertEntity(db, userId, { kind: 'profile', updatedAt, data: profile })
+  // 2026-12-05 起服务端授权 fail-closed：档案缺失/字段缺失都按未同意处理。
+  // 夹具默认「已同意」，显式传 aiConsent: false 的用例不受影响。
+  upsertEntity(db, userId, { kind: 'profile', updatedAt, data: { aiConsent: true, ...profile } })
 }
 
 export function seedSettings(db: Db, userId: string, settings: Record<string, unknown>): void {

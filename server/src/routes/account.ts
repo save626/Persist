@@ -18,6 +18,8 @@ import { enforceRateLimit, requireDevice } from './guards.js'
 export interface AccountDeletionRouteOptions {
   db: Db
   backupDir: string
+  /** 生产库文件路径：删除后用于快照轮换（见 delete-account.ts）。 */
+  dbPath: string
   limiter: RateLimiter
   now: () => number
 }
@@ -53,6 +55,7 @@ export function registerAccountDeletionRoute(
       const body: AccountDeleteResponse = deleteAccount({
         db: options.db,
         backupDir: options.backupDir,
+        dbPath: options.dbPath,
         userId: auth.userId,
         now: options.now,
       })

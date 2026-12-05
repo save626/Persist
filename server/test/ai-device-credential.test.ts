@@ -5,6 +5,7 @@ import type { AiClient } from '../src/ai/deepseek.js'
 import { loadConfig } from '../src/config.js'
 import { openPersistDatabase, type PersistDatabase } from '../src/db/index.js'
 import type { ChatRequest } from '../src/contract.js'
+import { seedProfile } from './helpers/analysis-fixtures.js'
 
 /**
  * AI 路由改用设备令牌（`pst_`）作为首选凭据。
@@ -102,9 +103,10 @@ async function register(baseUrl: string): Promise<{ userId: string; token: strin
 
 describe('/api/chat：设备令牌作为 AI 凭据', () => {
   it('未配置 psa_ 时，真实设备令牌仍可调用', async () => {
-    await withServer(async ({ baseUrl, close }) => {
+    await withServer(async ({ baseUrl, db, close }) => {
       try {
-        const { token } = await register(baseUrl)
+        const { userId, token } = await register(baseUrl)
+        seedProfile(db.db, userId, profile)
         const response = await postChat(baseUrl, token)
         expect(response.status).toBe(200)
         expect(await response.text()).toContain('记下了')
@@ -118,6 +120,7 @@ describe('/api/chat：设备令牌作为 AI 凭据', () => {
     await withServer(async ({ baseUrl, db, close }) => {
       try {
         const { userId, token } = await register(baseUrl)
+        seedProfile(db.db, userId, profile)
         await postChat(baseUrl, token)
 
         const usage = db.db
@@ -137,9 +140,10 @@ describe('/api/chat：设备令牌作为 AI 凭据', () => {
   })
 
   it('吊销设备后同一令牌立即 401（psa_ 做不到这件事）', async () => {
-    await withServer(async ({ baseUrl, close }) => {
+    await withServer(async ({ baseUrl, db, close }) => {
       try {
-        const { token } = await register(baseUrl)
+        const { userId, token } = await register(baseUrl)
+        seedProfile(db.db, userId, profile)
         expect((await postChat(baseUrl, token)).status).toBe(200)
 
         const revoked = await fetch(`${baseUrl}/api/v1/devices/revoke`, {

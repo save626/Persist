@@ -254,23 +254,24 @@ describe('token 配额（P0 Step 3）', () => {
     }
   }
 
-  it('次数还富余但 token 用满后返回 429，文案说清 token 上限', async () => {
+  it('次数还富余但 token 预占将超限时返回 429，文案说清 token 上限', async () => {
     await withServer(
       {
         ai: usageAi(500, 100),
-        env: { PERSIST_AI_DAILY_LIMIT: '100', PERSIST_AI_DAILY_TOKENS: '1000' },
+        env: { PERSIST_AI_DAILY_LIMIT: '100', PERSIST_AI_DAILY_TOKENS: '2900' },
       },
       async ({ baseUrl, db }) => {
-        // 第 1 次：账面 0 → 放行，记账 600。
+        // 预占 + 结算口径（2026-12-05）：每次请求进门先预占「输入估算 + 1600 输出上限」。
+        // 第 1 次：账面 0 + 预占 ≤ 2900 → 放行，结算后账面 600。
         const first = await postReport(baseUrl)
         expect(first.status).toBe(200)
         await first.arrayBuffer()
-        // 第 2 次：账面 600 < 1000 → 放行，记账 1200（事后记账允许最后一次顶过上限）。
+        // 第 2 次：账面 600 + 预占 ≤ 2900 → 放行，结算后账面 1200。
         const second = await postReport(baseUrl)
         expect(second.status).toBe(200)
         await second.arrayBuffer()
 
-        // 第 3 次：账面 1200 ≥ 1000 → 拦在门外，不打上游。
+        // 第 3 次：账面 1200 + 预占 > 2900 → 拦在门外，不打上游（硬上限，不许顶过）。
         const blocked = await postReport(baseUrl)
         expect(blocked.status).toBe(429)
         expect(blocked.headers.get('cache-control')).toBe('no-store')
@@ -278,7 +279,7 @@ describe('token 配额（P0 Step 3）', () => {
         const body = (await blocked.json()) as { error: { code: string; message: string } }
         expect(body.error.code).toBe('ai_quota_exceeded')
         expect(body.error.message).toContain('token')
-        expect(body.error.message).toContain('1,000')
+        expect(body.error.message).toContain('2,900')
         expect(body.error.message).toContain('明天')
 
         const usage = db

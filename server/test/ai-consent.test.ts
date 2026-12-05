@@ -44,12 +44,14 @@ describe('enforceAiConsent（服务端强制 AI 授权）', () => {
     }
   })
 
-  it('未同步 profile 时放行（数据缺失不等于用户关闭）', () => {
-    const { db, reply, request } = harness()
+  it('未同步 profile 时拒绝（fail-closed：授权状态缺失不是同意的证据）', () => {
+    const { db, reply, request, written } = harness()
     try {
       expect(
         enforceAiConsent({ db: db.db, gate: { keyId: 'user:usr_never_synced' }, request, reply }),
-      ).toBe(true)
+      ).toBe(false)
+      expect(written.status).toBe(403)
+      expect(JSON.stringify(written.body)).toContain('ai_consent_off')
     } finally {
       db.db.close()
     }

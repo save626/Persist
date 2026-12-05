@@ -51,6 +51,13 @@ jobs:
           npm --prefix server ci --no-audit --no-fund
           npm --prefix app ci --no-audit --no-fund
 
+      # 依赖漏洞门禁（2026-12-05 安全审查）：生产依赖出现 high/critical 公告即红，
+      # 防止已知漏洞版本继续进入锁文件。安装仍走 --no-audit 保持速度，审计单独做。
+      - name: 依赖漏洞门禁
+        run: |
+          npm --prefix server audit --omit=dev --audit-level=high
+          npm --prefix app audit --omit=dev --audit-level=high
+
       # product：server typecheck/test → app typecheck/test/lint，失败任一项即红。
       - name: 产品本体门禁
         run: node scripts/accept.mjs --only product

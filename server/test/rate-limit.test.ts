@@ -23,6 +23,25 @@ describe('createRateLimiter', () => {
     expect(limiter.take('a').allowed).toBe(true)
   })
 
+  it('窗口边界不能双倍突发：旧请求滑出窗口前始终占额', () => {
+    let now = 0
+    const limiter = createRateLimiter({ max: 2, windowMs: 1_000, now: () => now })
+    // 在窗口末尾用满额度。
+    now = 800
+    expect(limiter.take('a').allowed).toBe(true)
+    now = 900
+    expect(limiter.take('a').allowed).toBe(true)
+    // 固定窗口实现会在 1000 处整体重置、再放行 2 次；滑动日志不允许。
+    now = 1_000
+    expect(limiter.take('a').allowed).toBe(false)
+    now = 1_799
+    expect(limiter.take('a').allowed).toBe(false)
+    // 第一笔（t=800）滑出窗口后才恢复一个名额，第二笔（t=900）仍占额。
+    now = 1_800
+    expect(limiter.take('a').allowed).toBe(true)
+    expect(limiter.take('a').allowed).toBe(false)
+  })
+
   it('reset 清空计数', () => {
     const limiter = createRateLimiter({ max: 1, windowMs: 1_000, now: () => 0 })
     limiter.take('a')

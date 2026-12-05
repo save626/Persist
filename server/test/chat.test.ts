@@ -90,7 +90,8 @@ describe('GET /api/health', () => {
       const response = await fetch(`${baseUrl}/api/health`)
       expect(response.status).toBe(200)
       const body = (await response.json()) as Record<string, unknown>
-      expect(body).toMatchObject({ status: 'ok', service: 'persist-server', ai: 'deepseek' })
+      expect(body).toMatchObject({ status: 'ok', ai: 'deepseek' })
+      expect(body.service).toBeUndefined()
       expect(JSON.stringify(body)).not.toContain('sk-test')
     })
     await withServer(fakeAi(), { DEEPSEEK_API_KEY: '' }, async (baseUrl) => {

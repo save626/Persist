@@ -9,7 +9,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 import { aiQuotaExceededBody, aiTokenQuotaExceededBody, errorBody } from '../contract.js'
 import { authenticateRequest } from '../sync/service.js'
 import { readBearerToken, TOKEN_PREFIX } from '../auth.js'
-import { isAiConsentOff } from '../analysis/facts.js'
+import { hasExplicitAiConsent } from '../analysis/facts.js'
 
 /** gate.keyId 的设备令牌形态是 `user:<id>`；从这里取出 userId 做授权状态查询。 */
 function userIdFromKeyId(keyId: string | null): string | null {
@@ -19,14 +19,15 @@ function userIdFromKeyId(keyId: string | null): string | null {
 }
 
 /**
- * AI 授权服务端强制（2026-11-25 安全审查）。
+ * AI 授权服务端强制（2026-11-25 安全审查；2026-12-05 收紧为 fail-closed）。
  *
  * `/api/chat` 与 `/api/report` 原本只在前端检查 `aiConsent`（关掉就走 Mock、不发请求），
- * 篡改客户端可直接打接口绕过。这里在鉴权门之后按userId查库，明确关闭（aiConsent === false）
- * 就返回 403——与 `/api/v1/analysis/*` 的 `isAiConsentOff` 同一口径。
+ * 篡改客户端可直接打接口绕过。这里在鉴权门之后按 userId 查库：
+ * **只有明确 `aiConsent === true` 才放行**；明确关闭、档案缺失、字段缺失都返回 403。
+ * 「未知即同意」的 fail-open 已移除——授权状态缺失不是同意的证据。
  *
- * 无 userId（旧 psa_ 凭据）或未同步 profile 时放行：本地优先产品里"数据缺失"不等于"用户关闭"。
- * 这与 AI 鉴权门的 fail-closed 不冲突——鉴权本身仍是 enforce，这里只补授权这一维。
+ * 无 userId（旧 psa_ 凭据）时无法按账号查授权，维持放行：该形态已被凭据门
+ * enforce + 日配额约束，且新包不再内联该凭据。
  */
 export function enforceAiConsent(options: {
   db: Db
@@ -35,12 +36,12 @@ export function enforceAiConsent(options: {
   reply: FastifyReply
 }): boolean {
   const userId = userIdFromKeyId(options.gate.keyId)
-  if (!userId || !isAiConsentOff(options.db, userId)) return true
+  if (!userId || hasExplicitAiConsent(options.db, userId)) return true
   options.request.log.warn({ route: options.request.url }, 'ai blocked by consent')
   options.reply
     .header('cache-control', 'no-store')
     .code(403)
-    .send(errorBody('ai_consent_off', '你在档案页关闭了 AI 数据处理授权，本接口不可用。'))
+    .send(errorBody('ai_consent_off', 'AI 数据处理授权未开启或已关闭，本接口不可用。'))
   return false
 }
 
@@ -144,6 +145,8 @@ export function enforceAiQuota(options: {
    * 直接传一个固定归属，让「同一类调用」共用一份当日额度。
    */
   gate: { keyId: string | null }
+  /** 本次请求的 token 预占估算（输入估算 + 输出上限）；不传按 0（仅次数维预占）。 */
+  reserveTokens?: number
   request: FastifyRequest
   reply: FastifyReply
   now: () => number
@@ -152,6 +155,7 @@ export function enforceAiQuota(options: {
     keyId: options.gate.keyId,
     requestLimit: options.config.aiDailyLimit,
     tokenLimit: options.config.aiDailyTokens,
+    reserveTokens: options.reserveTokens,
     now: options.now,
   })
   if (decision.allowed) return decision

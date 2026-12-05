@@ -163,6 +163,17 @@ export function isAiConsentOff(db: Db, userId: string): boolean {
   return profile?.aiConsent === false
 }
 
+/**
+ * 授权是否存在**显式同意**（2026-12-05 安全审查修复 fail-open）。
+ * 只有库里明确 `aiConsent === true` 才算同意；档案缺失、字段缺失都按未同意处理。
+ * 正常客户端在本地同意后才发请求，且同步会先带上档案，这里收紧的是
+ * 「持有效设备令牌但从未同步授权状态」的旁路。
+ */
+export function hasExplicitAiConsent(db: Db, userId: string): boolean {
+  const profile = readPayload(db, 'profiles', userId)
+  return profile?.aiConsent === true
+}
+
 function collectFitness(
   db: Db,
   userId: string,

@@ -18,8 +18,8 @@ import {
   generateAnalysisReport,
   loadAnalysisFacts,
 } from '../analysis/service.js'
-import { buildAnalysisFacts, isAiConsentOff } from '../analysis/facts.js'
-import { addAiTokens } from '../ai/ai-usage.js'
+import { buildAnalysisFacts, hasExplicitAiConsent } from '../analysis/facts.js'
+import { estimateAiPromptTokens, settleAiTokens } from '../ai/ai-usage.js'
 import { findCachedReport } from '../db/repositories/reports.js'
 import { recordAiCall, type AiCallResult } from '../ai/ai-audit.js'
 
@@ -114,17 +114,21 @@ export function registerAnalysisRoutes(app: FastifyInstance, options: AnalysisRo
     const willCallModel =
       parsed.value.force === true || findCachedReport(options.db, cacheKey) === null
 
-    if (
-      willCallModel &&
-      !enforceAiQuota({
-        db: options.db,
-        config: options.config,
-        gate: { keyId: ANALYSIS_QUOTA_KEY },
-        request,
-        reply,
-        now: options.now,
-      })
-    ) {
+    // token 预占 = 事实包字符保守估算 + 两次调用（首次 + 纠正重试）的输出上限。
+    const quota = willCallModel
+      ? enforceAiQuota({
+          db: options.db,
+          config: options.config,
+          gate: { keyId: ANALYSIS_QUOTA_KEY },
+          reserveTokens:
+            estimateAiPromptTokens(JSON.stringify(facts).length) +
+            options.config.analysisMaxTokens * 2,
+          request,
+          reply,
+          now: options.now,
+        })
+      : null
+    if (willCallModel && !quota) {
       return reply
     }
 
@@ -167,11 +171,12 @@ export function registerAnalysisRoutes(app: FastifyInstance, options: AnalysisRo
       throw error
     } finally {
       // 审计按账号归因，回答「是哪个账号在花」；额度按固定归属记，回答「一共花了多少」。
-      // 缓存命中的请求 token 为 0，这是真实的——它确实没有调模型。
-      addAiTokens(
+      // 缓存命中的请求 token 为 0 且没有预占，结算会直接跳过。
+      settleAiTokens(
         options.db,
         {
           keyId: ANALYSIS_QUOTA_KEY,
+          reserved: quota?.reservedTokens ?? 0,
           promptTokens: tokens.prompt,
           completionTokens: tokens.completion,
           now: options.now,
@@ -210,11 +215,11 @@ export function registerAnalysisRoutes(app: FastifyInstance, options: AnalysisRo
         .code(422)
         .send(errorBody('invalid_request', '分析窗口只支持 7 / 30 / 90 天。'))
     }
-    if (isAiConsentOff(options.db, auth.userId)) {
+    if (!hasExplicitAiConsent(options.db, auth.userId)) {
       return reply
         .header('cache-control', 'no-store')
         .code(403)
-        .send(errorBody('ai_consent_off', '你在档案页关闭了 AI 分析授权。'))
+        .send(errorBody('ai_consent_off', 'AI 分析授权未开启或已关闭。'))
     }
 
     const facts = buildAnalysisFacts(options.db, auth.userId, {

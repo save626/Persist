@@ -37,27 +37,21 @@ describe('健康检查的磁盘水位：', () => {
 })
 
 describe('GET /api/health：', () => {
-  it('返回 200，并带 storage / warnings 字段：', async () => {
+  it('返回 200，公开面只有 status 与 ai（2026-12-05 收敛运行指纹）：', async () => {
     const config = loadConfig({ DB_PATH: ':memory:' } as unknown as NodeJS.ProcessEnv)
     const app = buildApp({ config })
     try {
       const response = await app.inject({ method: 'GET', url: '/api/health' })
       expect(response.statusCode).toBe(200)
-      const body = response.json() as {
-        status: string
-        service: string
-        ai: string
-        db: string
-        storage: { usedPercent: number; status: string } | null
-        warnings: string[]
-      }
+      const body = response.json() as Record<string, unknown>
       expect(body.status).toBe('ok')
-      expect(body.service).toBe('persist-server')
-      expect(body.db).toBe('ok')
-      expect(Array.isArray(body.warnings)).toBe(true)
-      // 本机磁盘远没到 85%，所以是 ok 且没有告警；字段本身必须在。
-      expect(body.storage?.status).toBe('ok')
-      expect(body.warnings).toEqual([])
+      expect(body.ai).toBe('disabled')
+      // 服务名、服务器时间、库明细、磁盘水位不再对外回显（磁盘告警走服务端日志）。
+      expect(body.service).toBeUndefined()
+      expect(body.time).toBeUndefined()
+      expect(body.db).toBeUndefined()
+      expect(body.storage).toBeUndefined()
+      expect(body.warnings).toBeUndefined()
     } finally {
       await app.close()
     }
